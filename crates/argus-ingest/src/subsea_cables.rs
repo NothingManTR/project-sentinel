@@ -25,7 +25,9 @@ pub fn parse_subsea_cables_geojson(raw: &str) -> Vec<SubseaCable> {
             for (i, pt) in arr.iter().enumerate() {
                 if i == 0 || i + 1 == arr.len() || i % step == 0 {
                     if let (Some(lon), Some(lat)) = (pt[0].as_f64(), pt[1].as_f64()) {
-                        pts.push((lon, lat));
+                        if lon.is_finite() && lat.is_finite() && lon.abs() <= 180.0 && lat.abs() <= 90.0 {
+                            pts.push((lon, lat));
+                        }
                     }
                 }
             }
@@ -72,7 +74,7 @@ pub async fn fetch_subsea_cables(client: &reqwest::Client) -> Vec<SubseaCable> {
     if !resp.status().is_success() {
         return Vec::new();
     }
-    let Ok(text) = resp.text().await else {
+    let Ok(text) = crate::read_text_limited(resp, 16 * 1024 * 1024).await else {
         return Vec::new();
     };
     parse_subsea_cables_geojson(&text)

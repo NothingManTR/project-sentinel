@@ -1,0 +1,10 @@
+[package]
+name = "argus-vault"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rusqlite = { workspace = true }
+serde = { workspace = true }
+chrono = { workspace = true }
+anyhow = { workspace = true }

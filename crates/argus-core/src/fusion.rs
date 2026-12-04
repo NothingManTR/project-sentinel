@@ -6,6 +6,11 @@ use std::collections::HashMap;
 
 const EARTH_RADIUS_KM: f64 = 6371.0088;
 
+fn midpoint_lon(lon1: f64, lon2: f64) -> f64 {
+    let diff = (lon2 - lon1 + 540.0).rem_euclid(360.0) - 180.0;
+    ((lon1 + diff * 0.5) + 180.0).rem_euclid(360.0) - 180.0
+}
+
 fn is_tanker_aircraft(t: &TargetTrack) -> bool {
     let cs = t.callsign.to_uppercase();
     if ["LAGR", "NCHO", "GOLD", "QUID", "PACK", "ETHYL", "MMF"]
@@ -47,7 +52,7 @@ fn is_tanker_aircraft(t: &TargetTrack) -> bool {
     t.is_military && combined.contains("A332")
 }
 
-fn is_sea_tanker(s: &TargetTrack) -> bool {
+pub(crate) fn is_sea_tanker(s: &TargetTrack) -> bool {
     let vt = s.vessel_type.as_deref().unwrap_or("").to_uppercase();
     let cls = s
         .airframe_or_vessel_class
@@ -165,34 +170,35 @@ pub fn is_air_orbit_pattern(trail: &[(f64, f64)]) -> bool {
         return false;
     }
     let mut prev_brg: Option<f64> = None;
-    let mut cum_turn = 0.0f64;
-    let (mut min_lat, mut max_lat) = (90.0f64, -90.0f64);
-    let (mut min_lon, mut max_lon) = (180.0f64, -180.0f64);
+    let mut signed_turn = 0.0f64;
+    let mut origin: Option<(f64, f64)> = None;
+    let mut max_span_km = 0.0f64;
 
     for w in trail.windows(2) {
         let (lon1, lat1) = w[0];
         let (lon2, lat2) = w[1];
-        min_lat = min_lat.min(lat1).min(lat2);
-        max_lat = max_lat.max(lat1).max(lat2);
-        min_lon = min_lon.min(lon1).min(lon2);
-        max_lon = max_lon.max(lon1).max(lon2);
+        if !lat1.is_finite() || !lon1.is_finite() || !lat2.is_finite() || !lon2.is_finite() {
+            continue;
+        }
+        let (olat, olon) = *origin.get_or_insert((lat1, lon1));
+        max_span_km = max_span_km
+            .max(haversine_km(olat, olon, lat1, lon1))
+            .max(haversine_km(olat, olon, lat2, lon2));
 
         if haversine_km(lat1, lon1, lat2, lon2) < 0.8 {
             continue;
         }
         let brg = initial_bearing_deg(lat1, lon1, lat2, lon2);
         if let Some(pb) = prev_brg {
-            let mut delta = (brg - pb + 540.0) % 360.0 - 180.0;
-            delta = delta.abs();
-            if delta < 135.0 {
-                cum_turn += delta;
+            let delta = (brg - pb + 540.0).rem_euclid(360.0) - 180.0;
+            if delta.abs() < 135.0 {
+                signed_turn += delta;
             }
         }
         prev_brg = Some(brg);
     }
 
-    let diag_km = haversine_km(min_lat, min_lon, max_lat, max_lon);
-    cum_turn >= 260.0 && diag_km <= 180.0
+    origin.is_some() && signed_turn.abs() >= 260.0 && max_span_km <= 180.0
 }
 
 /// K-4: Hava/Deniz iz anomalileri ve çoklu sensör füzyon kümelerini hesaplar
@@ -200,13 +206,20 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
     let mut anomalies: HashMap<String, String> = HashMap::new();
     for (id, tag) in &state.track_anomalies {
         if tag.contains("AIS-SPOOF") && state.sea_targets.iter().any(|s| &s.id == id) {
-            anomalies.insert(id.clone(), tag.clone());
+            anomalies.insert(id.clone(), "AIS-SPOOF/KLON".to_string());
         }
     }
 
     for t in state.air_targets.iter() {
         if !t.is_military {
             continue;
+        }
+        let alt_ft = t.geo.alt_m.filter(|m| m.is_finite()).map(|m| m * 3.28084);
+        if t.info.contains("[LOW-FAST]")
+            || (alt_ft.is_some_and(|a| a > 0.0 && a < 3000.0)
+                && t.speed_kts.is_some_and(|s| s.is_finite() && s > 350.0))
+        {
+            merge_anomaly(&mut anomalies, &t.id, "LOW-FAST");
         }
         if let Some(trail) = state.target_trails.get(&t.id) {
             if is_air_orbit_pattern(trail) {
@@ -268,7 +281,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
             );
             if dist_km <= 15.0 {
                 let mid_lat = (tanker.geo.lat + receiver.geo.lat) * 0.5;
-                let mid_lon = (tanker.geo.lon + receiver.geo.lon) * 0.5;
+                let mid_lon = midpoint_lon(tanker.geo.lon, receiver.geo.lon);
                 let mid_alt_ft = (t_alt_ft + r_alt_ft) * 0.5;
                 let is_locked = dist_km <= 5.0 && (t_alt_ft - r_alt_ft).abs() <= 500.0;
                 aar_pairs.push(AarPair {
@@ -303,11 +316,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
             }
         }
     }
-    aar_pairs.sort_by(|a, b| {
-        a.dist_km
-            .partial_cmp(&b.dist_km)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    aar_pairs.sort_by(|a, b| a.dist_km.total_cmp(&b.dist_km));
     aar_pairs.truncate(32);
     state.aar_pairs = aar_pairs;
 
@@ -321,7 +330,10 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
         for j in (i + 1)..slow_tankers.len() {
             let a = slow_tankers[i];
             let b = slow_tankers[j];
-            if (a.geo.lat - b.geo.lat).abs() > 0.02 || (a.geo.lon - b.geo.lon).abs() > 0.03 {
+            let dlon_raw = (a.geo.lon - b.geo.lon).abs();
+            let dlon = dlon_raw.min(360.0 - dlon_raw);
+            let lon_tol = 0.02 / a.geo.lat.to_radians().cos().abs().max(0.1);
+            if (a.geo.lat - b.geo.lat).abs() > 0.02 || dlon > lon_tol {
                 continue;
             }
             let d_km = haversine_km(a.geo.lat, a.geo.lon, b.geo.lat, b.geo.lon);
@@ -329,7 +341,12 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
                 merge_anomaly(&mut anomalies, &a.id, "STS-TRANSFER");
                 merge_anomaly(&mut anomalies, &b.id, "STS-TRANSFER");
                 let mid_lat = (a.geo.lat + b.geo.lat) * 0.5;
-                let mid_lon = (a.geo.lon + b.geo.lon) * 0.5;
+                let mid_lon = midpoint_lon(a.geo.lon, b.geo.lon);
+                let (id1, id2) = if a.id <= b.id {
+                    (&a.id, &b.id)
+                } else {
+                    (&b.id, &a.id)
+                };
                 signals.push((
                     mid_lat,
                     mid_lon,
@@ -345,7 +362,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
                             "[STS-TRANSFER] {} <-> {} ({:.2} km, <=2.2kt)",
                             a.callsign, b.callsign, d_km
                         ),
-                        target_id: Some(format!("STS:{}:{}", a.id, b.id)),
+                        target_id: Some(format!("STS:{}:{}", id1, id2)),
                     },
                     Some((mid_lat, mid_lon)),
                 ));
@@ -371,13 +388,14 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
                 .find(|&(_, d)| d <= 45.0);
 
             if fire_hit.is_some() || acled_hit.is_some() {
-                let reason = if let Some((br, d)) = fire_hit {
-                    format!("FIRMS {:.0}K ({:.1}km)", br, d)
-                } else if let Some((etype, d)) = acled_hit {
-                    format!("CATISMA {} ({:.1}km)", etype, d)
-                } else {
-                    String::new()
-                };
+                let mut reason_parts: Vec<String> = Vec::with_capacity(2);
+                if let Some((br, d)) = fire_hit {
+                    reason_parts.push(format!("FIRMS {:.0}K ({:.1}km)", br, d));
+                }
+                if let Some((etype, d)) = acled_hit {
+                    reason_parts.push(format!("CATISMA {} ({:.1}km)", etype, d));
+                }
+                let reason = reason_parts.join(" + ");
                 signals.push((
                     q.lat,
                     q.lon,
@@ -403,8 +421,10 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
 
     // Çoklu sensör coğrafi füzyon (160 km yarıçap içinde >= 2 bağımsız disiplin çakışması)
     for t in state.air_targets.iter() {
-        if t.is_military && state.track_anomalies.contains_key(&t.id) {
-            signals.push((t.geo.lat, t.geo.lon, "AIR-ORBIT", format!("{} Orbit", t.callsign)));
+        if t.is_military {
+            if let Some(tag) = state.track_anomalies.get(&t.id) {
+                signals.push((t.geo.lat, t.geo.lon, "AIR-ORBIT", format!("{} {}", t.callsign, tag)));
+            }
         }
     }
     for (jlat, jlon, _, lbl) in state.gps_jamming_zones.iter().take(40) {
@@ -423,6 +443,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
     for a in state.acled_events.iter().take(40) {
         signals.push((a.lat, a.lon, "CATISMA", a.event_type.clone()));
     }
+    signals.retain(|(lat, lon, _, _)| lat.is_finite() && lon.is_finite());
 
     let mut visited = vec![false; signals.len()];
     let mut clusters: Vec<FusionCluster> = Vec::new();
@@ -436,7 +457,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
         let mut doms = vec![dom0.to_string()];
         let mut notes = vec![note0.clone()];
         let mut sum_lat = *lat0;
-        let mut sum_lon = *lon0;
+        let mut sum_dlon = 0.0f64;
         let mut count = 1usize;
 
         for j in (i + 1)..signals.len() {
@@ -446,7 +467,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
             if haversine_km(*lat0, *lon0, signals[j].0, signals[j].1) <= 160.0 {
                 visited[j] = true;
                 sum_lat += signals[j].0;
-                sum_lon += signals[j].1;
+                sum_dlon += (signals[j].1 - *lon0 + 540.0).rem_euclid(360.0) - 180.0;
                 count += 1;
                 let d_str = signals[j].2.to_string();
                 if !doms.contains(&d_str) {
@@ -459,9 +480,10 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
         }
 
         if doms.len() >= 2 {
+            let avg_lon = ((*lon0 + sum_dlon / count as f64) + 180.0).rem_euclid(360.0) - 180.0;
             clusters.push(FusionCluster {
                 lat: sum_lat / count as f64,
-                lon: sum_lon / count as f64,
+                lon: avg_lon,
                 score: (doms.len() as u32) * 35 + (count as u32) * 5,
                 summary: notes.join(" + "),
                 domains: doms,
@@ -500,7 +522,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
         .iter()
         .map(|w| (w.clouds_pct, haversine_km(target_lat, target_lon, w.lat, w.lon)))
         .filter(|&(_, d)| d <= 300.0)
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(c, _)| c)
         .or_else(|| {
             let d_st = haversine_km(target_lat, target_lon, state.station_lat, state.station_lon);
@@ -565,11 +587,7 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
         a_vis
             .cmp(&b_vis)
             .then_with(|| a.aos_secs.cmp(&b.aos_secs))
-            .then_with(|| {
-                b.max_el_deg
-                    .partial_cmp(&a.max_el_deg)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .then_with(|| b.max_el_deg.total_cmp(&a.max_el_deg))
     });
     for w in &mut recon_windows {
         if w.aos_secs == u64::MAX {
@@ -638,10 +656,325 @@ pub fn recompute_fusion_and_anomalies(state: &mut AppState) {
 
     state.fusion_clusters = clusters;
 
+    // Faz 2: Taktik Çizim Tahtası (Whiteboard) Geofence İhlal Denetimi
+    check_geofence_intrusions(state);
+    // Gotham Terminal: Ontoloji Grafiği + CII + Pattern-of-Life + Playbooks senkronizasyonu
+    sync_gotham_intelligence(state);
+
     // 5) DVR Zaman Çizelgesi Kaydı
     let mut dvr = std::mem::take(&mut state.dvr);
     dvr.record_if_due(state);
     state.dvr = dvr;
+}
+
+/// Gotham Terminal: Canlı telemetriyi Taktik Ontoloji Grafiği, CII, PoL ve Playbook motoruna işler.
+pub fn sync_gotham_intelligence(state: &mut AppState) {
+    use crate::ontology::{EntityKind, LinkKind};
+    let now = Utc::now();
+
+    // 1. Çoklu-Alan CII (32 Ülke İstikrarsızlık Endeksi)
+    state.cii_rankings = crate::cii::compute_cii_rankings(state);
+
+    // 2. Askeri üsleri, AAR çiftlerini, Yaptırım eşleşmelerini ve öncelikli hedefleri Ontolojiye aktar
+    let mil_air: Vec<TargetTrack> = state
+        .air_targets
+        .iter()
+        .filter(|t| t.is_military || state.sanctions_matches.contains_key(&t.id))
+        .take(120)
+        .cloned()
+        .collect();
+    let mil_sea: Vec<TargetTrack> = state
+        .sea_targets
+        .iter()
+        .filter(|t| t.is_military || state.sanctions_matches.contains_key(&t.id))
+        .take(80)
+        .cloned()
+        .collect();
+
+    for t in mil_air.iter().chain(mil_sea.iter()) {
+        let (prefix, kind) = if t.domain == crate::types::Domain::Air {
+            ("air:", EntityKind::Aircraft)
+        } else {
+            ("sea:", EntityKind::Vessel)
+        };
+        let nid = format!("{}{}", prefix, t.id);
+        let sub = format!(
+            "{} | {}",
+            t.airframe_or_vessel_class.as_deref().unwrap_or("-"),
+            t.operator_country.as_deref().unwrap_or("-")
+        );
+        state.ontology.upsert_node(
+            &nid,
+            kind,
+            &t.callsign,
+            sub,
+            Some((t.geo.lat, t.geo.lon)),
+            t.is_military || state.sanctions_matches.contains_key(&t.id),
+            if kind == EntityKind::Aircraft { "ADS-B" } else { "AIS" },
+            0.9,
+        );
+
+        // Yakın askeri üs bağlantısı (< 60 km)
+        if kind == EntityKind::Aircraft {
+            for base in &state.military_bases {
+                if haversine_km(base.lat, base.lon, t.geo.lat, t.geo.lon) <= 60.0 {
+                    let bid = format!("base:{}", base.code);
+                    state.ontology.upsert_node(
+                        &bid,
+                        EntityKind::MilitaryBase,
+                        &base.name,
+                        format!("{} ({})", base.kind, base.operator),
+                        Some((base.lat, base.lon)),
+                        true,
+                        "BaseCatalog",
+                        1.0,
+                    );
+                    state.ontology.upsert_link(
+                        &nid,
+                        &bid,
+                        LinkKind::DepartedNearBase,
+                        format!("{} yakininda sorti", base.code),
+                        "Fusion",
+                        0.85,
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
+    // AAR Tanker-Avcı bağlantıları
+    let aars = state.aar_pairs.clone();
+    for pair in &aars {
+        let tid = format!("air:{}", pair.tanker_id);
+        let rid = format!("air:{}", pair.receiver_id);
+        state.ontology.upsert_link(
+            &tid,
+            &rid,
+            LinkKind::AarPairedWith,
+            format!("{} <-> {} ({:.1}km)", pair.tanker_callsign, pair.receiver_callsign, pair.dist_km),
+            "AAR-Fusion",
+            0.92,
+        );
+    }
+
+    // Yaptırım (OpenSanctions / OFAC) bağlantıları
+    let sanc_list: Vec<_> = state.sanctions_matches.values().cloned().collect();
+    for sm in &sanc_list {
+        let sid = format!("sanc:{}", sm.sanction_id);
+        state.ontology.upsert_node(
+            &sid,
+            EntityKind::SanctionedEntity,
+            &sm.entity_name,
+            format!("{} | {}", sm.program, sm.match_reason),
+            None,
+            true,
+            &sm.program,
+            0.96,
+        );
+        let tid_air = format!("air:{}", sm.target_id);
+        let tid_sea = format!("sea:{}", sm.target_id);
+        if state.ontology.nodes.contains_key(&tid_sea) {
+            state.ontology.upsert_link(
+                &tid_sea,
+                &sid,
+                LinkKind::SanctionedMatch,
+                sm.match_reason.clone(),
+                &sm.program,
+                0.96,
+            );
+        } else if state.ontology.nodes.contains_key(&tid_air) {
+            state.ontology.upsert_link(
+                &tid_air,
+                &sid,
+                LinkKind::SanctionedMatch,
+                sm.match_reason.clone(),
+                &sm.program,
+                0.96,
+            );
+        }
+    }
+
+    // 3. Pattern-of-Life (Üs Sorti Z-Score + Co-Traveler Konvoy)
+    let base_tuples: Vec<(String, String, f64, f64)> = state
+        .military_bases
+        .iter()
+        .map(|b| (b.code.clone(), b.name.clone(), b.lat, b.lon))
+        .collect();
+    let mil_air_refs: Vec<&TargetTrack> = mil_air.iter().collect();
+    let surges = state.pol_state.evaluate_base_surges(&base_tuples, &mil_air_refs, now);
+    for (code, name, cnt, mean, z) in surges {
+        let key = (format!("POL:{}", code), "SURGE".to_string());
+        let cooled = state
+            .playbook_cooldown
+            .get(&key)
+            .is_some_and(|t| now.signed_duration_since(*t).num_seconds() < 900);
+        if !cooled {
+            state.playbook_cooldown.insert(key, now);
+            state.push_priority_alert(
+                AlertItem {
+                    timestamp: now,
+                    domain: "PoL".to_string(),
+                    severity: ThreatSeverity::Warning,
+                    message: format!(
+                        "PoL SORTI SICRAMASI [{}]: {} askeri ucak (norm {:.1}, Z={:.1})",
+                        name, cnt, mean, z
+                    ),
+                    target_id: Some(format!("BASE:{}", code)),
+                },
+                None,
+            );
+        }
+    }
+
+    let mut all_mil_refs: Vec<&TargetTrack> = Vec::with_capacity(mil_air.len() + mil_sea.len());
+    all_mil_refs.extend(mil_air.iter());
+    all_mil_refs.extend(mil_sea.iter());
+    let cotravs = state.pol_state.evaluate_cotravelers(&all_mil_refs, now);
+    for cp in &cotravs {
+        let pfx = if cp.domain == crate::types::Domain::Air { "air:" } else { "sea:" };
+        state.ontology.upsert_link(
+            format!("{}{}", pfx, cp.id_a),
+            format!("{}{}", pfx, cp.id_b),
+            LinkKind::CoTravelerWith,
+            format!("Konvoy/Eslik ({:.1}km, {}x)", cp.dist_km, cp.streak),
+            "PoL-CoTraveler",
+            0.88,
+        );
+    }
+
+    // 4. AIP Playbook Kural Motoru
+    let sanctioned_ids: std::collections::HashSet<String> =
+        state.sanctions_matches.keys().cloned().collect();
+    let rules = state.playbooks.clone();
+    let mut pb_hits: Vec<(String, TargetTrack, Vec<String>)> = Vec::new();
+    for rule in &rules {
+        for t in mil_air.iter().chain(mil_sea.iter()) {
+            if crate::playbooks::match_playbook_rule(rule, t, &sanctioned_ids) {
+                let key = (rule.name.clone(), t.id.clone());
+                let cooled = state
+                    .playbook_cooldown
+                    .get(&key)
+                    .is_some_and(|ts| now.signed_duration_since(*ts).num_seconds() < 600);
+                if !cooled {
+                    state.playbook_cooldown.insert(key, now);
+                    pb_hits.push((rule.name.clone(), t.clone(), rule.actions.clone()));
+                }
+            }
+        }
+    }
+    for (rname, track, actions) in pb_hits {
+        let msg = format!(
+            "PLAYBOOK [{}]: {} ({}) @ {:.2}N,{:.2}E",
+            rname, track.callsign, track.id, track.geo.lat, track.geo.lon
+        );
+        if actions.iter().any(|a| a == "add_to_case") {
+            state
+                .active_case
+                .add_evidence("PLAYBOOK", Some(track.id.clone()), msg.clone());
+        }
+        if actions.iter().any(|a| a == "flash_alert") {
+            state.push_priority_alert(
+                AlertItem {
+                    timestamp: now,
+                    domain: "PLAYBOOK".to_string(),
+                    severity: ThreatSeverity::Critical,
+                    message: msg,
+                    target_id: Some(track.id.clone()),
+                },
+                Some((track.geo.lat, track.geo.lon)),
+            );
+        }
+    }
+
+    if state.graph_center_id.is_none() {
+        state.graph_center_id = state.ontology.top_connected_node_id();
+    }
+}
+
+pub fn check_geofence_intrusions(state: &mut AppState) {
+    struct GeofenceEntry {
+        id: String,
+        name: String,
+        mil_only: bool,
+        poly: Vec<(f64, f64)>,
+    }
+    struct GeofenceHit {
+        alert: AlertItem,
+        coords: (f64, f64),
+        key: (String, String),
+    }
+
+    let fences: Vec<GeofenceEntry> = state
+        .whiteboard
+        .annotations
+        .iter()
+        .filter(|a| {
+            a.kind == crate::whiteboard::AnnotationKind::Polygon
+                && a.geofence_alert
+                && a.points.len() >= 3
+        })
+        .map(|a| GeofenceEntry {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            mil_only: a.mil_only,
+            poly: a.points.clone(),
+        })
+        .collect();
+    if fences.is_empty() {
+        return;
+    }
+
+    let now = Utc::now();
+    let mut hits: Vec<GeofenceHit> = Vec::new();
+    for t in state.air_targets.iter().chain(state.sea_targets.iter()) {
+        if !t.geo.lat.is_finite() || !t.geo.lon.is_finite() {
+            continue;
+        }
+        for fence in &fences {
+            if fence.mil_only && !t.is_military {
+                continue;
+            }
+            if crate::whiteboard::point_in_polygon(t.geo.lon, t.geo.lat, &fence.poly) {
+                let key = (fence.id.clone(), t.id.clone());
+                if let Some(&prev) = state.geofence_cooldown.get(&key) {
+                    let secs = now.signed_duration_since(prev).num_seconds();
+                    if (0..300).contains(&secs) {
+                        continue;
+                    }
+                }
+                let dom_tag = if t.domain == crate::types::Domain::Sea {
+                    "GEMI"
+                } else {
+                    "UCAK"
+                };
+                hits.push(GeofenceHit {
+                    alert: AlertItem {
+                        timestamp: now,
+                        domain: "GEOFENCE".to_string(),
+                        severity: ThreatSeverity::Critical,
+                        message: format!(
+                            "[GEOFENCE:{}] {} {} bolgeye girdi ({:.2}N, {:.2}E)",
+                            fence.name, dom_tag, t.callsign, t.geo.lat, t.geo.lon
+                        ),
+                        target_id: Some(format!("GF:{}:{}", fence.id, t.id)),
+                    },
+                    coords: (t.geo.lat, t.geo.lon),
+                    key,
+                });
+            }
+        }
+    }
+
+    for hit in hits {
+        state.geofence_cooldown.insert(hit.key, now);
+        state.push_priority_alert(hit.alert, Some(hit.coords));
+    }
+    if state.geofence_cooldown.len() > 2048 {
+        state
+            .geofence_cooldown
+            .retain(|_, ts| now.signed_duration_since(*ts).num_seconds() < 600);
+    }
 }
 
 #[cfg(test)]
@@ -670,6 +1003,18 @@ mod tests {
             (30.5, 41.5),
         ];
         assert!(!is_air_orbit_pattern(&straight));
+
+        // Zikzak (sağa-sola salınım): imzalı toplam dönüş ~0 -> yörünge sayılmamalı
+        let zigzag = vec![
+            (28.0, 41.0),
+            (28.1, 41.1),
+            (28.2, 41.0),
+            (28.3, 41.1),
+            (28.4, 41.0),
+            (28.5, 41.1),
+            (28.6, 41.0),
+        ];
+        assert!(!is_air_orbit_pattern(&zigzag));
     }
 
     #[test]
@@ -872,5 +1217,51 @@ mod tests {
         assert_eq!(st.recon_windows.len(), 1);
         assert_eq!(st.recon_windows[0].sensor_type, "SAR");
         assert!(st.recon_windows[0].cloud_blocked);
+    }
+
+    #[test]
+    fn test_low_fast_anomaly_and_antimeridian_fusion_centroid() {
+        let mut st = AppState::new(crate::config::AppConfig::default());
+        st.dvr.last_recorded_at = Some(Utc::now());
+
+        let mut lf = make_air("LF01", "STRIKE1", 36.0, 35.0, 1800.0, Some("F16"), true);
+        lf.speed_kts = Some(460.0);
+        lf.info = "[CENTCOM] FL18 [LOW-FAST]".to_string();
+        st.upsert_target(lf);
+
+        // Two independent signals straddling the antimeridian (+179.8 and -179.8)
+        st.gps_jamming_zones
+            .push((10.0, 179.8, 50.0, "PAC-JAM".to_string()));
+        st.upsert_earthquake(crate::types::Earthquake {
+            id: "PAC-EQ".to_string(),
+            place: "Fiji".to_string(),
+            mag: 5.5,
+            depth_km: 15.0,
+            time: Utc::now(),
+            lat: 10.0,
+            lon: -179.8,
+            url: String::new(),
+        });
+
+        recompute_fusion_and_anomalies(&mut st);
+        assert_eq!(
+            st.track_anomalies.get("LF01").map(String::as_str),
+            Some("LOW-FAST")
+        );
+        assert!(st
+            .alerts
+            .iter()
+            .any(|a| a.domain == "HAVA-ANOMALI" && a.message.contains("LOW-FAST")));
+
+        let pac = st
+            .fusion_clusters
+            .iter()
+            .find(|c| c.domains.iter().any(|d| d == "EW-JAM"))
+            .expect("antimeridian cluster");
+        assert!(
+            pac.lon.abs() > 179.0,
+            "antimeridian centroid should stay near +-180, got {}",
+            pac.lon
+        );
     }
 }

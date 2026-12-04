@@ -223,28 +223,40 @@ pub fn render_air_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
 
     let header = Row::new(header_cells).style(Style::default().bg(BG_SURFACE)).height(1);
 
-    if table_area.height >= 3 {
-        let header_y = table_area.y + 1;
-        state.hit_tester.register(
-            Rect { x: table_area.x + 1, y: header_y, width: 13, height: 1 },
-            HitTarget::SortColumn(20, 1),
-        );
-        state.hit_tester.register(
-            Rect { x: table_area.x + 22, y: header_y, width: 10, height: 1 },
-            HitTarget::SortColumn(20, 2),
-        );
-        state.hit_tester.register(
-            Rect { x: table_area.x + 33, y: header_y, width: 11, height: 1 },
-            HitTarget::SortColumn(20, 5),
-        );
-        state.hit_tester.register(
-            Rect { x: table_area.x + 92, y: header_y, width: 12, height: 1 },
-            HitTarget::SortColumn(20, 3),
-        );
-        state.hit_tester.register(
-            Rect { x: table_area.x + 105, y: header_y, width: 9, height: 1 },
-            HitTarget::SortColumn(20, 4),
-        );
+    let widths = [
+        Constraint::Length(12), // Callsign
+        Constraint::Length(7),  // ICAO
+        Constraint::Length(9),  // Sınıf
+        Constraint::Length(9),  // Mesafe
+        Constraint::Length(8),  // Kerteriz
+        Constraint::Length(16), // Operatör
+        Constraint::Length(14), // Gövde
+        Constraint::Length(10), // Rota (IST->JFK)
+        Constraint::Length(7),  // İrtifa
+        Constraint::Length(7),  // Hız
+        Constraint::Length(6),  // Squawk
+        Constraint::Min(9),     // Bölge / AOR
+    ];
+
+    if table_area.height >= 3 && table_area.width > 2 {
+        let header_row = Rect {
+            x: table_area.x + 1,
+            y: table_area.y + 1,
+            width: table_area.width.saturating_sub(2),
+            height: 1,
+        };
+        let col_rects = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints(widths)
+            .spacing(1)
+            .split(header_row);
+        for (col_idx, sort_col) in [(0usize, 1usize), (2, 2), (3, 5), (8, 3), (9, 4)] {
+            if col_rects[col_idx].width > 0 {
+                state
+                    .hit_tester
+                    .register(col_rects[col_idx], HitTarget::SortColumn(20, sort_col));
+            }
+        }
     }
 
     let rows_height = table_area.height.saturating_sub(3) as usize;
@@ -277,14 +289,20 @@ pub fn render_air_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
         let Some(track) = state.air_targets.get(buf_idx) else {
             continue;
         };
-        let is_selected =
-            offset == 0 || state.selected_target_id.as_deref() == Some(track.id.as_str());
+        let is_selected = if state.selected_target_id.is_some() {
+            state.selected_target_id.as_deref() == Some(track.id.as_str())
+        } else {
+            offset == 0
+        };
         let is_followed = state.follow_target_id.as_deref() == Some(track.id.as_str());
 
         let status_span = if track.is_military {
             Span::styled("[ASKERI]", Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD))
-        } else if track.squawk.as_deref() == Some("7700") {
-            Span::styled("[7700]", Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD))
+        } else if let Some(sq @ ("7700" | "7600" | "7500")) = track.squawk.as_deref() {
+            Span::styled(
+                format!("[{}]", sq),
+                Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD),
+            )
         } else {
             Span::styled("[SIVIL]", Style::default().fg(TELETEXT_GREEN))
         };
@@ -329,7 +347,7 @@ pub fn render_air_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
 
         let call_display = if is_followed {
             format!("* {}", track.callsign)
-        } else if offset == 0 {
+        } else if is_selected {
             format!("> {}", track.callsign)
         } else {
             format!("  {}", track.callsign)
@@ -380,21 +398,6 @@ pub fn render_air_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
         };
         state.hit_tester.register(row_area, HitTarget::TableRow(20, orig_idx));
     }
-
-    let widths = [
-        Constraint::Length(12), // Callsign
-        Constraint::Length(7),  // ICAO
-        Constraint::Length(9),  // Sınıf
-        Constraint::Length(9),  // Mesafe
-        Constraint::Length(8),  // Kerteriz
-        Constraint::Length(16), // Operatör
-        Constraint::Length(14), // Gövde
-        Constraint::Length(10), // Rota (IST->JFK)
-        Constraint::Length(7),  // İrtifa
-        Constraint::Length(7),  // Hız
-        Constraint::Length(6),  // Squawk
-        Constraint::Min(9),     // Bölge / AOR
-    ];
 
     let table = Table::new(rows, widths).header(header).block(
         Block::default()

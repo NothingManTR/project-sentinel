@@ -7,5 +7,8 @@ notes.txt
 sentinel_report_*.md
 .~lock.*
 *.wav
+*.db
+*.db-wal
+*.db-shm
 recordings/
 reports/

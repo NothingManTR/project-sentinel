@@ -137,9 +137,13 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
     let inspected_track = state.inspected_target();
 
     if state.selected_domain == 30 {
-        let mut eams: Vec<_> = state.eam_messages.iter().collect();
-        eams.reverse();
-        if let Some(msg) = eams.get(state.selected_row).or_else(|| eams.first()) {
+        if let Some(msg) = state
+            .eam_messages
+            .iter()
+            .rev()
+            .nth(state.selected_row)
+            .or_else(|| state.eam_messages.iter().next_back())
+        {
             lines.push(Line::from(Span::styled(
                 format!("SIGINT EAM // {}", msg.preamble),
                 Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD),
@@ -483,6 +487,42 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
                 ),
             ]));
         }
+    } else if state.selected_domain == 5 {
+        let q_len = state.earthquakes.len();
+        let f_len = state.firms_fires.len();
+        if state.selected_row < q_len {
+            if let Some(q) = state.earthquakes.get(state.selected_row) {
+                let d_km = haversine_km(st_lat, st_lon, q.lat, q.lon);
+                lines.push(Line::from(Span::styled(
+                    format!("SISMIK // M{:.1} {}", q.mag, q.place),
+                    Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD),
+                )));
+                lines.push(Line::from(vec![
+                    Span::styled("Koord/Mesafe: ", Style::default().fg(FG_SECONDARY)),
+                    Span::styled(
+                        format!("{:.3}N, {:.3}E ({:.1} km)", q.lat, q.lon, d_km),
+                        Style::default().fg(TELETEXT_CYAN),
+                    ),
+                ]));
+            }
+        } else if state.selected_row < q_len + f_len {
+            if let Some(f) = state.firms_fires.get(state.selected_row - q_len) {
+                lines.push(Line::from(Span::styled(
+                    format!("TERMAL // {} VIIRS ({:.1} K)", f.satellite, f.brightness),
+                    Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD),
+                )));
+                lines.push(Line::from(vec![
+                    Span::styled("Koordinat   : ", Style::default().fg(FG_SECONDARY)),
+                    Span::styled(format!("{:.4}N, {:.4}E", f.lat, f.lon), Style::default().fg(TELETEXT_CYAN)),
+                ]));
+            }
+        } else if let Some(ev) = state.acled_events.get(state.selected_row - q_len - f_len) {
+            lines.push(Line::from(Span::styled(
+                format!("CATISMA // {} ({})", ev.country, ev.event_type),
+                Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD),
+            )));
+            lines.push(Line::from(Span::styled(ev.notes.clone(), Style::default().fg(FG_PRIMARY))));
+        }
     }
 
     if lines.is_empty() {
@@ -667,7 +707,7 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
     }
 
     let show_air_photo = !state.is_dialog_open
-        && !matches!(state.selected_domain, 1 | 3 | 4 | 30 | 50 | 51 | 52 | 53 | 54 | 55 | 56)
+        && !matches!(state.selected_domain, 1 | 3 | 4 | 5 | 30 | 50 | 51 | 52 | 53 | 54 | 55 | 56)
         && inspected_track
             .as_ref()
             .is_some_and(|t| t.domain == Domain::Air);
@@ -686,6 +726,37 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
         }
     }
 
+    // Gotham Terminal: Yaptırım Eşleşmesi & Ontoloji Bağlantı Özeti
+    if let Some(t) = &inspected_track {
+        if let Some(sm) = state.sanctions_matches.get(&t.id) {
+            lines.insert(
+                0,
+                Line::from(Span::styled(
+                    format!(" [! YAPTIRIM: {} — {}] ", sm.program, sm.entity_name),
+                    Style::default()
+                        .fg(TELETEXT_BLACK)
+                        .bg(TELETEXT_RED)
+                        .add_modifier(Modifier::BOLD),
+                )),
+            );
+        }
+        let oid = if t.domain == Domain::Air {
+            format!("air:{}", t.id)
+        } else {
+            format!("sea:{}", t.id)
+        };
+        let deg = state.ontology.degree_of(&oid);
+        if deg > 0 {
+            lines.push(Line::from(vec![
+                Span::styled("Ontoloji    : ", Style::default().fg(FG_SECONDARY)),
+                Span::styled(
+                    format!("{} baglanti ([L] Graf)", deg),
+                    Style::default().fg(TELETEXT_MAGENTA).add_modifier(Modifier::BOLD),
+                ),
+            ]));
+        }
+    }
+
     let detail_border = if state.active_tile == 5 || state.active_view != argus_core::types::ActiveView::Dashboard {
         BORDER_ACTIVE
     } else {
@@ -693,8 +764,9 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
     };
     let detail_block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(detail_border))
-        .title(" [ [6] TEKNIK DENETCI (I) | O: Tam Dosya ] ")
+        .title(" [ ◆ VARLIK DOSYASI (I) │ O:Tam │ L:Graf │ ^B:Vaka ] ")
         .style(Style::default().bg(BG_PANEL).fg(FG_PRIMARY));
     let detail_inner = detail_block.inner(chunks[0]);
     frame.render_widget(detail_block, chunks[0]);
@@ -732,26 +804,29 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
         ("[G:Odak]", HitTarget::InspectorAction(0), TELETEXT_CYAN),
         ("[F:Takip]", HitTarget::InspectorAction(1), TELETEXT_GREEN),
         ("[B:Izle]", HitTarget::InspectorAction(2), TELETEXT_YELLOW),
-        ("[Rapor]", HitTarget::InspectorAction(3), FG_PRIMARY),
-        ("[A:AI]", HitTarget::TriggerAiAnalysis, TELETEXT_YELLOW),
+        ("[L:Graf]", HitTarget::ToggleGraphView, TELETEXT_MAGENTA),
+        ("[Vaka+]", HitTarget::CaseAddSelected, TELETEXT_GREEN),
+        ("[AI:^A]", HitTarget::TriggerAiAnalysis, TELETEXT_YELLOW),
     ];
     let mut pill_spans = Vec::new();
-    let mut px = chunks[1].x + 1;
-    let py = chunks[1].y + 1;
     let max_x = chunks[1].x + chunks[1].width.saturating_sub(1);
-    for (lbl, target, col) in act_pills {
-        let pw = lbl.chars().count() as u16;
-        if px + pw <= max_x {
-            pill_spans.push(Span::styled(
-                lbl,
-                Style::default().fg(col).bg(BG_SURFACE).add_modifier(Modifier::BOLD),
-            ));
-            pill_spans.push(Span::raw(" "));
-            state.hit_tester.register(
-                Rect { x: px, y: py, width: pw, height: 1 },
-                target,
-            );
-            px += pw + 1;
+    if chunks[1].height >= 3 {
+        let mut px = chunks[1].x + 1;
+        let py = chunks[1].y + 1;
+        for (lbl, target, col) in act_pills {
+            let pw = lbl.chars().count() as u16;
+            if px + pw <= max_x {
+                pill_spans.push(Span::styled(
+                    lbl,
+                    Style::default().fg(col).bg(BG_SURFACE).add_modifier(Modifier::BOLD),
+                ));
+                pill_spans.push(Span::raw(" "));
+                state.hit_tester.register(
+                    Rect { x: px, y: py, width: pw, height: 1 },
+                    target,
+                );
+                px += pw + 1;
+            }
         }
     }
 
@@ -784,6 +859,18 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
                 HitTarget::RulerCycleRing,
                 if ring_km.is_some() { TELETEXT_BLACK } else { TELETEXT_RED },
                 if ring_km.is_some() { TELETEXT_RED } else { BG_SURFACE },
+            ),
+            (
+                "[Y:Yakin]",
+                HitTarget::CycleNearbyRadius,
+                if state.nearby_radius_km.is_some() { TELETEXT_BLACK } else { TELETEXT_GREEN },
+                if state.nearby_radius_km.is_some() { TELETEXT_GREEN } else { BG_SURFACE },
+            ),
+            (
+                "[K:Kokpit]",
+                HitTarget::ToggleCockpit,
+                TELETEXT_CYAN,
+                BG_SURFACE,
             ),
             ("[Sifir]", HitTarget::RulerClear, FG_SECONDARY, BG_SURFACE),
         ];
@@ -823,13 +910,72 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
     );
     frame.render_widget(act_p, chunks[1]);
 
-    // 3. Canlı Alarm & Watchlist Özeti (Sarilmayan tek-satir satirlar + birebir tiklama kaydi)
+    // 3. Yakın Temaslar (Nearby aktifse) VEYA Canlı Alarm & Watchlist Özeti
     let avail_rows = chunks[2].height.saturating_sub(2) as usize;
     let max_w = chunks[2].width.saturating_sub(3) as usize;
+
+    if let Some(r_km) = state.nearby_radius_km {
+        let mut nearby_lines = Vec::new();
+        let mut nearby_hits: Vec<(u16, usize)> = Vec::with_capacity(avail_rows);
+        for (i, c) in state.nearby_contacts_cache.iter().take(avail_rows).enumerate() {
+            let col = if c.is_priority {
+                TELETEXT_RED
+            } else {
+                match c.domain_code {
+                    20 => TELETEXT_CYAN,
+                    21 => TELETEXT_GREEN,
+                    3 => TELETEXT_MAGENTA,
+                    50..=52 => TELETEXT_YELLOW,
+                    _ => FG_PRIMARY,
+                }
+            };
+            let prefix = format!("{:<7} {:>4.0}k ", c.kind_tag, c.dist_km);
+            let pw = prefix.chars().count();
+            let rest: String = format!("{} ({})", c.label, c.detail)
+                .chars()
+                .take(max_w.saturating_sub(pw))
+                .collect();
+            nearby_lines.push(Line::from(vec![
+                Span::styled(prefix, Style::default().fg(col).add_modifier(Modifier::BOLD)),
+                Span::styled(rest, Style::default().fg(FG_PRIMARY)),
+            ]));
+            nearby_hits.push((i as u16, i));
+        }
+        for (row_off, idx) in nearby_hits {
+            state.hit_tester.register(
+                Rect {
+                    x: chunks[2].x + 1,
+                    y: chunks[2].y + 1 + row_off,
+                    width: chunks[2].width.saturating_sub(2),
+                    height: 1,
+                },
+                HitTarget::SelectNearbyContact(idx),
+            );
+        }
+        if nearby_lines.is_empty() {
+            nearby_lines.push(Line::from(Span::styled(
+                format!("{:.0} km icinde temas yok (Y: yaricap degistir)", r_km),
+                Style::default().fg(FG_MUTED),
+            )));
+        }
+        let nearby_p = Paragraph::new(nearby_lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(TELETEXT_GREEN))
+                .title(format!(
+                    " [ YAKIN TEMASLAR ({:.0}km │ {} temas) │ Y:Cap │ Tikla:Odak ] ",
+                    r_km,
+                    state.nearby_contacts_cache.len()
+                ))
+                .style(Style::default().bg(BG_PANEL)),
+        );
+        frame.render_widget(nearby_p, chunks[2]);
+        return;
+    }
+
     let mut alert_lines = Vec::new();
 
-    let alerts_rev: Vec<_> = state.alerts.iter().enumerate().rev().collect();
-    let a_len = alerts_rev.len();
+    let a_len = state.alerts.len();
     let f_len = state.fusion_clusters.len();
     let total_items = a_len + f_len;
     let scroll_off = if state.active_tile == 6 {
@@ -837,8 +983,9 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
     } else {
         0
     };
+    let mut pending_hits: Vec<(u16, HitTarget)> = Vec::with_capacity(avail_rows);
 
-    for (pos_idx, (orig_idx, a)) in alerts_rev.into_iter().enumerate().skip(scroll_off) {
+    for (pos_idx, (orig_idx, a)) in state.alerts.iter().enumerate().rev().enumerate().skip(scroll_off) {
         if alert_lines.len() >= avail_rows {
             break;
         }
@@ -877,15 +1024,7 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
                     .add_modifier(if is_active_row { Modifier::BOLD } else { Modifier::empty() }),
             ),
         ]));
-        state.hit_tester.register(
-            Rect {
-                x: chunks[2].x + 1,
-                y: chunks[2].y + 1 + row_offset as u16,
-                width: chunks[2].width.saturating_sub(2),
-                height: 1,
-            },
-            HitTarget::AlertItem(orig_idx),
-        );
+        pending_hits.push((row_offset as u16, HitTarget::AlertItem(orig_idx)));
     }
 
     let fc_skip = scroll_off.saturating_sub(a_len);
@@ -921,14 +1060,17 @@ pub fn render_inspector_panel(frame: &mut Frame, area: Rect, state: &mut AppStat
                 Style::default().fg(TELETEXT_CYAN).bg(row_bg),
             ),
         ]));
+        pending_hits.push((row_offset as u16, HitTarget::FusionAlert(fc_idx)));
+    }
+    for (row_off, target) in pending_hits {
         state.hit_tester.register(
             Rect {
                 x: chunks[2].x + 1,
-                y: chunks[2].y + 1 + row_offset as u16,
+                y: chunks[2].y + 1 + row_off,
                 width: chunks[2].width.saturating_sub(2),
                 height: 1,
             },
-            HitTarget::FusionAlert(fc_idx),
+            target,
         );
     }
 

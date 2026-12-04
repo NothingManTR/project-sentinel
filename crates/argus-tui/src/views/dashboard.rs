@@ -3,7 +3,7 @@ use argus_core::geo::{bearing_sector_tr, haversine_km, initial_bearing_deg};
 use argus_core::mouse::HitTarget;
 use argus_core::state::AppState;
 use argus_core::theme::*;
-use argus_core::types::Domain;
+use argus_core::types::{DashboardLayout, Domain};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
@@ -21,7 +21,7 @@ pub fn render_dashboard_view(frame: &mut Frame, area: Rect, state: &mut AppState
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
                     .border_style(Style::default().fg(BORDER_ACTIVE))
-                    .title(" [ [0] COGRAFI OPERASYON SAHASI - TAM EKRAN (Z/Esc: Kucult) ] ")
+                    .title(" [ [1] COGRAFI OPERASYON SAHASI - TAM EKRAN (Z/Esc: Kucult) ] ")
                     .style(Style::default().bg(BG_PRIMARY));
                 let map_inner = map_block.inner(area);
                 frame.render_widget(map_block, area);
@@ -56,7 +56,41 @@ pub fn render_dashboard_view(frame: &mut Frame, area: Rect, state: &mut AppState
         }
     }
 
-    // 3-Sutunlu C4ISR Komuta Merkezi Mimarisi:
+    // Köklü UI Yenilemesi: 3 Değiştirilebilir Komuta Masası Yerleşimi (`Alt+L`)
+    match state.dashboard_layout {
+        DashboardLayout::OpsDeck => {
+            render_ops_deck_layout(frame, area, state);
+            return;
+        }
+        DashboardLayout::FocusMap => {
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(76), Constraint::Percentage(24)])
+                .split(area);
+            let map_block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER_ACTIVE))
+                .title(format!(
+                    " [ ◆ {} │ {} │ {} ] ",
+                    argus_core::i18n::t("ODAK-HARITA", "FOCUS-MAP"),
+                    state.sensor_optics.label(),
+                    argus_core::i18n::t(
+                        "Alt+L: Duzen │ L: Graf │ K: Kokpit │ X: Ciz │ T: Optik",
+                        "Alt+L: Layout │ L: Graph │ K: Cockpit │ X: Draw │ T: Optics"
+                    )
+                ))
+                .style(Style::default().bg(BG_PRIMARY));
+            let map_inner = map_block.inner(cols[0]);
+            frame.render_widget(map_block, cols[0]);
+            render_p100_map(frame, map_inner, state);
+            render_inspector_panel(frame, cols[1], state);
+            return;
+        }
+        DashboardLayout::ClassicGrid => {}
+    }
+
+    // KLASIK-7: 3-Sutunlu C4ISR Komuta Merkezi Mimarisi:
     // Sol (%48): Taktik Harita [0] (Ust) + Yakinlik Radari Tablosu [2] (Alt)
     // Orta (%27): Canli Coklu-Istihbarat Akis Sutunu ([4] SIGINT EAM + [3] Uydu/Sismik/NOTAM + [1] OSINT/Catisma/Siber)
     // Sag (%25): [5] Kalici Hedef Denetcisi, Telemetri ve Operasyonel Komut Paneli
@@ -114,6 +148,190 @@ pub fn render_dashboard_view(frame: &mut Frame, area: Rect, state: &mut AppState
     // SUTUN 3: KALICI HEDEF DENETCISI VE KOMUT PANELI
     // =========================================================================
     render_inspector_panel(frame, cols[2], state);
+}
+
+/// Köklü UI Yenilemesi — Yeni Varsayılan Yerleşim: Gotham Command Deck (`OPS-DECK`)
+/// Sol %66: %68 Hero Taktik Harita + %32 Birleşik Sekmeli İstihbarat Dock'u
+/// Sağ %34: Gotham Varlık Dosyası, Yaptırım/Ontoloji/Vaka & Canlı Alarm/Nearby Sütunu
+fn render_ops_deck_layout(frame: &mut Frame, area: Rect, state: &mut AppState) {
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(66), Constraint::Percentage(34)])
+        .split(area);
+
+    let left_rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Percentage(68), Constraint::Percentage(32)])
+        .split(cols[0]);
+
+    // 1. HERO TAKTIK HARITA
+    let map_border = if state.active_tile == 0 {
+        BORDER_ACTIVE
+    } else {
+        BORDER_DIM
+    };
+    let top_cii = state
+        .cii_rankings
+        .first()
+        .filter(|c| c.score >= 25)
+        .map(|c| format!(" │ CII#1 {}:{}", c.iso2, c.score))
+        .unwrap_or_default();
+    use argus_core::i18n::t;
+    let map_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(map_border))
+        .title(format!(
+            " [ ◆ {} ({}){} │ {} ] ",
+            t("GOTHAM KOMUTA HARITASI", "GOTHAM COMMAND MAP"),
+            state.sensor_optics.label(),
+            top_cii,
+            t("Alt+L:Duzen │ L:Graf │ K:Kokpit │ Z:TamEkran", "Alt+L:Layout │ L:Graph │ K:Cockpit │ Z:Fullscreen")
+        ))
+        .style(Style::default().bg(BG_PRIMARY));
+    let map_inner = map_block.inner(left_rows[0]);
+    frame.render_widget(map_block, left_rows[0]);
+    render_p100_map(frame, map_inner, state);
+
+    // 2. BIRLESIK SEKMELI ALT ISTIHBARAT DOCK'U (5 Genis Sekme)
+    let dock_chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(4)])
+        .split(left_rows[1]);
+
+    let dock_tabs: [(&str, usize); 5] = [
+        (t(" 1:YAKINLIK ", " 1:PROXIMITY "), 0),
+        (t(" 2:CII-32 KRIZ ", " 2:CII-32 RISK "), 1),
+        (t(" 3:OSINT/CATISMA ", " 3:OSINT/CONFLICT "), 2),
+        (" 4:SIGINT/EAM ", 3),
+        (t(" 5:UYDU/PoL/SIBER ", " 5:SPACE/PoL/CYBER "), 4),
+    ];
+    let mut tab_spans = Vec::new();
+    let mut tx = dock_chunks[0].x;
+    let max_tx = dock_chunks[0].x + dock_chunks[0].width;
+    for (lbl, idx) in dock_tabs {
+        let active = state.dashboard_dock_tab == idx;
+        let w = lbl.chars().count() as u16;
+        if tx < max_tx {
+            state.hit_tester.register(
+                Rect { x: tx, y: dock_chunks[0].y, width: w.min(max_tx - tx), height: 1 },
+                HitTarget::DashboardDockTab(idx),
+            );
+        }
+        tx = tx.saturating_add(w + 1);
+        tab_spans.push(Span::styled(
+            lbl,
+            if active {
+                Style::default()
+                    .fg(TELETEXT_BLACK)
+                    .bg(TELETEXT_CYAN)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(FG_SECONDARY)
+                    .bg(BG_SURFACE)
+                    .add_modifier(Modifier::BOLD)
+            },
+        ));
+        tab_spans.push(Span::raw(" "));
+    }
+    let pol_tag = format!(
+        " │ PoL:{} Konvoy │ SANC:{} │ GRAF:{}N/{}E",
+        state.pol_state.active_cotravelers.len(),
+        state.sanctions_matches.len(),
+        state.ontology.nodes.len(),
+        state.ontology.links.len(),
+    );
+    tab_spans.push(Span::styled(pol_tag, Style::default().fg(FG_MUTED)));
+    frame.render_widget(
+        Paragraph::new(Line::from(tab_spans)).style(Style::default().bg(BG_PRIMARY)),
+        dock_chunks[0],
+    );
+
+    match state.dashboard_dock_tab {
+        1 => render_cii_compact_dock(frame, dock_chunks[1], state),
+        2 => render_osint_and_cyber_feed(frame, dock_chunks[1], state),
+        3 => render_sigint_eam_feed(frame, dock_chunks[1], state),
+        4 => render_sat_and_seismic_feed(frame, dock_chunks[1], state),
+        _ => render_proximity_radar_table(frame, dock_chunks[1], state),
+    }
+
+    // 3. SAG: GOTHAM VARLIK DOSYASI & TEHDIT SUTUNU
+    render_inspector_panel(frame, cols[1], state);
+}
+
+fn render_cii_compact_dock(frame: &mut Frame, area: Rect, state: &mut AppState) {
+    use argus_core::i18n::t;
+    let header = Row::new(
+        [
+            t("ULKE", "COUNTRY"),
+            t("SKOR", "SCORE"),
+            t("SEVIYE BAR", "LEVEL BAR"),
+            t("BANT", "BAND"),
+            "DELTA",
+            t("ANA ETKENLER (7-AKIS)", "KEY DRIVERS (7-STREAM)"),
+        ]
+            .into_iter()
+            .map(|h| Cell::from(h).style(Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD))),
+    )
+    .style(Style::default().bg(BG_SURFACE));
+
+    let vis = area.height.saturating_sub(3) as usize;
+    let mut rows = Vec::new();
+    let mut hits: Vec<(u16, usize)> = Vec::new();
+    for (idx, c) in state.cii_rankings.iter().take(vis).enumerate() {
+        let col = match c.band {
+            argus_core::cii::CiiBand::Critical => TELETEXT_RED,
+            argus_core::cii::CiiBand::High => ratatui::style::Color::Rgb(238, 152, 56),
+            argus_core::cii::CiiBand::Elevated => TELETEXT_YELLOW,
+            argus_core::cii::CiiBand::Stable => TELETEXT_GREEN,
+        };
+        let filled = ((c.score as usize) / 10).min(10);
+        let bar = format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled));
+        let delta_str = if c.delta > 0 {
+            format!("▲+{}", c.delta)
+        } else if c.delta < 0 {
+            format!("▼{}", c.delta)
+        } else {
+            "─ 0".to_string()
+        };
+        rows.push(Row::new(vec![
+            Cell::from(format!("{} {}", c.iso2, c.name)).style(Style::default().fg(FG_PRIMARY).add_modifier(Modifier::BOLD)),
+            Cell::from(format!("{:>3}", c.score)).style(Style::default().fg(col).add_modifier(Modifier::BOLD)),
+            Cell::from(bar).style(Style::default().fg(col)),
+            Cell::from(c.band.label()).style(Style::default().fg(col)),
+            Cell::from(delta_str).style(Style::default().fg(if c.delta > 0 { TELETEXT_RED } else { FG_MUTED })),
+            Cell::from(c.driver_summary.clone()).style(Style::default().fg(TELETEXT_CYAN)),
+        ]));
+        hits.push((area.y + 2 + idx as u16, idx));
+    }
+    for (ry, idx) in hits {
+        state.hit_tester.register(
+            Rect { x: area.x + 1, y: ry, width: area.width.saturating_sub(2), height: 1 },
+            HitTarget::OsintCiiCountry(idx),
+        );
+    }
+    if rows.is_empty() {
+        rows.push(Row::new(vec![Cell::from("CII 7-akisli ulke istikrarsizlik matrisi hesaplaniyor...")])
+            .style(Style::default().fg(FG_MUTED)));
+    }
+    let widths = [
+        Constraint::Length(16),
+        Constraint::Length(5),
+        Constraint::Length(12),
+        Constraint::Length(8),
+        Constraint::Length(6),
+        Constraint::Min(20),
+    ];
+    let table = Table::new(rows, widths).header(header).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_DIM))
+            .title(" [ COKLU-ALAN ULKE ISTIKRARSIZLIK ENDEKSI (CII-32) │ Tikla: Haritada Odakla ] ")
+            .style(Style::default().bg(BG_PANEL)),
+    );
+    frame.render_widget(table, area);
 }
 
 fn render_proximity_radar_table(frame: &mut Frame, area: Rect, state: &mut AppState) {
@@ -299,11 +517,26 @@ fn render_sigint_eam_feed(frame: &mut Frame, area: Rect, state: &mut AppState) {
         Span::styled(&state.sdr_status, Style::default().fg(TELETEXT_GREEN)),
     ]));
 
-    let mut eams: Vec<_> = state.eam_messages.iter().collect();
-    eams.reverse();
     let avail = area.height.saturating_sub(3) as usize;
+    let eam_total = state.eam_messages.len();
+    let eam_skip = if state.active_tile == 4 || state.zoomed_tile == Some(4) {
+        let clamped = state.eam_scroll.min(eam_total.saturating_sub(1));
+        state.eam_scroll = clamped;
+        clamped
+    } else {
+        0
+    };
+    let mut hit_rows: Vec<(u16, usize)> = Vec::with_capacity(avail);
 
-    for (idx, msg) in eams.iter().take(avail).enumerate() {
+    for (vis_idx, msg) in state
+        .eam_messages
+        .iter()
+        .rev()
+        .skip(eam_skip)
+        .take(avail)
+        .enumerate()
+    {
+        let actual_idx = eam_skip + vis_idx;
         let col = if msg.is_flash_override {
             TELETEXT_RED
         } else {
@@ -320,18 +553,21 @@ fn render_sigint_eam_feed(frame: &mut Frame, area: Rect, state: &mut AppState) {
             ),
             Span::styled(msg.content.clone(), Style::default().fg(FG_PRIMARY)),
         ]));
-        let ry = area.y + 2 + idx as u16;
+        let ry = area.y + 2 + vis_idx as u16;
         if ry < area.y + area.height.saturating_sub(1) {
-            state.hit_tester.register(
-                Rect {
-                    x: area.x + 1,
-                    y: ry,
-                    width: area.width.saturating_sub(2),
-                    height: 1,
-                },
-                HitTarget::TableRow(30, idx),
-            );
+            hit_rows.push((ry, actual_idx));
         }
+    }
+    for (ry, actual_idx) in hit_rows {
+        state.hit_tester.register(
+            Rect {
+                x: area.x + 1,
+                y: ry,
+                width: area.width.saturating_sub(2),
+                height: 1,
+            },
+            HitTarget::TableRow(30, actual_idx),
+        );
     }
 
     let sig_border = if state.active_tile == 4 { BORDER_ACTIVE } else { BORDER_DIM };
@@ -351,8 +587,21 @@ fn render_sat_and_seismic_feed(frame: &mut Frame, area: Rect, state: &mut AppSta
     let avail = area.height.saturating_sub(2) as usize;
     let part = (avail / 3).max(2);
 
+    let sat_skip = if state.active_tile == 3 || state.zoomed_tile == Some(3) {
+        let clamped = state.sat_scroll.min(state.satellites.len().saturating_sub(1));
+        state.sat_scroll = clamped;
+        clamped
+    } else {
+        0
+    };
     let mut row_y = area.y + 1;
-    for (idx, sat) in state.satellites.iter().take(part.min(avail)).enumerate() {
+    for (idx, sat) in state
+        .satellites
+        .iter()
+        .enumerate()
+        .skip(sat_skip)
+        .take(part.min(avail))
+    {
         let status = if sat.el_deg > 0.0 {
             format!("EL:{:+.0} deg (UFUKTA)", sat.el_deg)
         } else {
@@ -460,9 +709,22 @@ fn render_osint_and_cyber_feed(frame: &mut Frame, area: Rect, state: &mut AppSta
     let mut lines = Vec::new();
     let avail = area.height.saturating_sub(2) as usize;
     let part = (avail / 3).max(2);
+    let news_skip = if state.active_tile == 1 || state.zoomed_tile == Some(1) {
+        let clamped = state.news_scroll.min(state.news.len().saturating_sub(1));
+        state.news_scroll = clamped;
+        clamped
+    } else {
+        0
+    };
     let mut row_y = area.y + 1;
 
-    for (idx, item) in state.news.iter().enumerate().take(part.min(avail)) {
+    for (idx, item) in state
+        .news
+        .iter()
+        .enumerate()
+        .skip(news_skip)
+        .take(part.min(avail))
+    {
         lines.push(Line::from(vec![
             Span::styled(
                 format!("{} ", item.published.format("%H:%M")),

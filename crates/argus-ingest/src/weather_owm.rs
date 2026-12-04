@@ -6,10 +6,22 @@ pub fn parse_owm_json(raw: &str, fallback_name: &str) -> Option<WeatherPoint> {
     let temp_c = v["main"]["temp"].as_f64()?;
     let lat = v["coord"]["lat"].as_f64()?;
     let lon = v["coord"]["lon"].as_f64()?;
+    if !temp_c.is_finite()
+        || !lat.is_finite()
+        || !lon.is_finite()
+        || lat.abs() > 90.0
+        || lon.abs() > 180.0
+    {
+        return None;
+    }
     let wind_ms = v["wind"]["speed"].as_f64().unwrap_or(0.0);
     let wind_kts = wind_ms * 1.94384;
     let wind_deg = v["wind"]["deg"].as_f64().unwrap_or(0.0);
-    let clouds_pct = v["clouds"]["all"].as_u64().unwrap_or(0).min(100) as u8;
+    let clouds_pct = v["clouds"]["all"]
+        .as_u64()
+        .or_else(|| v["clouds"]["all"].as_f64().filter(|f| f.is_finite() && *f >= 0.0).map(|f| f.round() as u64))
+        .unwrap_or(0)
+        .min(100) as u8;
     let visibility_km = v["visibility"].as_f64().unwrap_or(10000.0) / 1000.0;
     let name = v["name"]
         .as_str()
@@ -90,7 +102,7 @@ pub async fn fetch_weather_snapshot(
     for (idx, res) in results.into_iter().enumerate() {
         if let Some(wp) = res {
             if idx == 0 {
-                station = Some(wp.clone());
+                station = Some(wp);
             } else {
                 points.push(wp);
             }

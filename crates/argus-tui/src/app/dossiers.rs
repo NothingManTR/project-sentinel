@@ -119,6 +119,30 @@ impl App {
         st.dialog_aircraft_icao = Some(t.id.clone());
     }
 
+    pub(super) fn open_sea_target_dossier(st: &mut AppState, t: &TargetTrack) {
+        st.selected_target_id = Some(t.id.clone());
+        let spd = t.speed_kts.unwrap_or(0.0);
+        st.open_dialog(
+            format!("M-DOSSIER: {} [MMSI:{}]", t.callsign, t.id),
+            vec![
+                format!("=== DENIZ HARBI & AIS FILO TAKIP DOSYASI: {} ===", t.callsign),
+                format!("MMSI Tanim Numarasi   : {}", t.id),
+                format!("Gemi / Birlik Adi     : {}", t.callsign),
+                format!("Taktik Sinif          : {}", t.vessel_type.as_deref().unwrap_or("Bilinmeyen")),
+                format!("Komuta / Donanma      : {}", t.operator_branch.as_deref().unwrap_or("Ticari Denizcilik")),
+                format!("Gemi Govde Sinifi     : {}", t.airframe_or_vessel_class.as_deref().unwrap_or("Ticari Yuk/Kargo")),
+                format!("Bayrak Devleti (MID)  : {}", t.operator_country.as_deref().unwrap_or("Bilinmeyen")),
+                format!("Anlik Konum (WGS-84)  : {:.4}° N, {:.4}° E", t.geo.lat, t.geo.lon),
+                format!("Seyir Sürati (SOG)    : {:.1} Knot ({:.1} km/h)", spd, spd * 1.852),
+                format!("Rotalanan Seyir (COG) : {:.1}°", t.heading_deg.unwrap_or(0.0)),
+                "--- BOGAZLAR VE STRATEJIK GECIS KORIDORU ---".to_string(),
+                format!("Bogaz / Koridor Rejimi: {}", if t.is_military { "Montro Bogazlar Sozlesmesi Md. 10-18 Kapsaminda Harp Gemisi Gecis Statüsü" } else { "Uluslararasi Ticari Gecis ve Trafik Ayrim Duzeni (TSS)" }),
+                "AIS Verici Tipi      : Class-A Taktik Deniz Transponderi (VHF 161.975 / 162.025 MHz)".to_string(),
+                format!("Son Rapor Zamani      : {}", t.last_seen.format("%Y-%m-%d %H:%M:%S UTC")),
+            ],
+        );
+    }
+
     /// Derin, teknik ve GitHub-star seviyesinde çok bölümlü istihbarat dosyası açar
     pub(super) fn open_item_dossier(st: &mut AppState, tile_idx: usize, row_idx: usize) -> bool {
         // 1. AirTracks Ekranından Tıklanan Uçak (tile_idx == 20)
@@ -132,26 +156,7 @@ impl App {
         // 2. SeaTracks Ekranından Tıklanan Gemi (tile_idx == 21)
         if tile_idx == 21 {
             if let Some(t) = st.vessel_at_sorted(row_idx).cloned() {
-                st.selected_target_id = Some(t.id.clone());
-                st.open_dialog(
-                    format!("M-DOSSIER: {} [MMSI:{}]", t.callsign, t.id),
-                    vec![
-                        format!("=== DENIZ HARBI & AIS FILO TAKIP DOSYASI: {} ===", t.callsign),
-                        format!("MMSI Tanim Numarasi   : {}", t.id),
-                        format!("Gemi / Birlik Adi     : {}", t.callsign),
-                        format!("Taktik Sinif          : {}", t.vessel_type.as_deref().unwrap_or("Bilinmeyen")),
-                        format!("Komuta / Donanma      : {}", t.operator_branch.as_deref().unwrap_or("Ticari Denizcilik")),
-                        format!("Gemi Govde Sinifi     : {}", t.airframe_or_vessel_class.as_deref().unwrap_or("Ticari Yuk/Kargo")),
-                        format!("Bayrak Devleti (MID)  : {}", t.operator_country.as_deref().unwrap_or("Bilinmeyen")),
-                        format!("Anlik Konum (WGS-84)  : {:.4}° N, {:.4}° E", t.geo.lat, t.geo.lon),
-                        format!("Seyir Sürati (SOG)    : {:.1} Knot ({:.1} km/h)", t.speed_kts.unwrap_or(0.0), t.speed_kts.unwrap_or(0.0) * 1.852),
-                        format!("Rotalanan Seyir (COG) : {:.1}°", t.heading_deg.unwrap_or(0.0)),
-                        "--- BOGAZLAR VE STRATEJIK GECIS KORIDORU ---".to_string(),
-                        format!("Bogaz / Koridor Rejimi: {}", if t.is_military { "Montro Bogazlar Sozlesmesi Md. 10-18 Kapsaminda Harp Gemisi Gecis Statüsü" } else { "Uluslararasi Ticari Gecis ve Trafik Ayrim Duzeni (TSS)" }),
-                        "AIS Verici Tipi      : Class-A Taktik Deniz Transponderi (VHF 161.975 / 162.025 MHz)".to_string(),
-                        format!("Son Rapor Zamani      : {}", t.last_seen.format("%Y-%m-%d %H:%M:%S UTC")),
-                    ],
-                );
+                Self::open_sea_target_dossier(st, &t);
                 return true;
             }
         }
@@ -180,6 +185,10 @@ impl App {
                 if let Some(t) = st.targets.get(row_idx).cloned() {
                     if t.domain == Domain::Air {
                         Self::open_air_target_dossier(st, &t);
+                        return true;
+                    }
+                    if t.domain == Domain::Sea {
+                        Self::open_sea_target_dossier(st, &t);
                         return true;
                     }
                     let domain_name = match t.domain {
@@ -229,9 +238,8 @@ impl App {
                 }
             }
             30 => {
-                let mut eams: Vec<_> = st.eam_messages.iter().collect();
-                eams.reverse();
-                if let Some(msg) = eams.get(row_idx) {
+                let msg_opt = st.eam_messages.iter().rev().nth(row_idx).cloned();
+                if let Some(msg) = msg_opt {
                     st.open_dialog(
                         "E-DOSSIER: HFGCS EAM / SKYKING MESAJ ANALIZI".to_string(),
                         vec![
@@ -374,7 +382,7 @@ impl App {
                 if let Some(aw) = st.airspace_warnings.get(row_idx) {
                     let fl_str = aw
                         .top_fl
-                        .map(|f| format!("FL{} ({} ft)", f, f * 100))
+                        .map(|f| format!("FL{} ({} ft)", f, f.saturating_mul(100)))
                         .unwrap_or_else(|| "SFC - UNL".to_string());
                     let poly_pts = if aw.polygon.is_empty() {
                         "Yok".to_string()
@@ -443,57 +451,11 @@ impl App {
                 let f_len = st.firms_fires.len();
 
                 if row_idx < q_len {
-                    if let Some(q) = st.earthquakes.get(row_idx) {
-                        st.open_dialog(
-                            format!("S-DOSSIER: M{:.1} - {}", q.mag, q.place),
-                            vec![
-                                format!("=== SISMOLOJIK AFET ANALIZ DOSYASI: M {:.1} ===", q.mag),
-                                format!("Deprem Buyuklugu      : M {:.1} (Moment Magnitud)", q.mag),
-                                format!("Merkez Ussu Konumu    : {}", q.place),
-                                format!("Odak Derinligi        : {:.1} km ({})", q.depth_km, if q.depth_km < 30.0 { "Sig Odakli - Yuksek Yuzey Sarsintisi" } else { "Derin Odakli" }),
-                                format!("Koordinatlar          : {:.4}° N, {:.4}° E", q.lat, q.lon),
-                                format!("Meydana Gelis Zamani  : {}", q.time.format("%Y-%m-%d %H:%M:%S UTC")),
-                                "--- JEOFISIK TEHDIT VE LEVHA TEKTONIGI ---".to_string(),
-                                format!("Fay ve Tektonik Kusak : {}", if q.place.contains("Turkey") || q.place.contains("Turk") || q.place.contains("Greece") { "Anadolu Levhasi / Ege Graben Sistemi / Alp-Himalaya Kusagi" } else { "Kuresel Sismik Kusak / Pasifik Ates Cemberi" }),
-                                format!("Tahmini Mercalli (MMI): {}", match q.mag { m if m >= 7.0 => "MMI VIII-X (Yikici / Cok Siddetli)", m if m >= 5.5 => "MMI VI-VII (Kuvvetli)", _ => "MMI III-V (Hafif / Orta)" }),
-                                format!("Tsunami Riski         : {}", if q.depth_km < 35.0 && q.mag >= 6.5 { "[!] TSUNAMI DIKKAT VE ERKEN UYARI DEGERLENDIRMESI" } else { "Tsunami Riski Bulunmamaktadir" }),
-                                format!("USGS Dogrulama URI    : {}", q.url),
-                            ],
-                        );
-                        return true;
-                    }
-                } else if row_idx < q_len + f_len {
-                    if let Some(fire) = st.firms_fires.get(row_idx - q_len) {
-                        st.open_dialog(
-                            format!("F-DOSSIER: TERMAL [{:.2}N, {:.2}E]", fire.lat, fire.lon),
-                            vec![
-                                "=== NASA FIRMS TERMAL RADYASYON VE YANGIN ANALIZI ===".to_string(),
-                                format!("Koordinatlar          : {:.4}° N, {:.4}° E", fire.lat, fire.lon),
-                                format!("Parlaklik Sicakligi   : {:.1} Kelvin ({:.1} °C)", fire.brightness, fire.brightness - 273.15),
-                                format!("Tespit Tarihi / Saat  : {} {} UTC", fire.acq_date, fire.acq_time),
-                                format!("Guvenilirlik Orani    : %{}", fire.confidence),
-                                "Algilayan Uydu Sensoru: NASA MODIS / VIIRS (Suomi-NPP / NOAA-20)".to_string(),
-                                "Termal Anomali Sinifi : Endustriyel Parlama, Genis Olcekli Orman Yangini veya Patlama".to_string(),
-                            ],
-                        );
-                        return true;
-                    }
-                } else if let Some(acled) = st.acled_events.get(row_idx - q_len - f_len) {
-                    st.open_dialog(
-                        format!("C-DOSSIER: {} [{}]", acled.event_type, acled.country),
-                        vec![
-                            format!("=== ACLED SILAHLI CATISMA VE RISK DOSYASI: {} ===", acled.event_type),
-                            format!("Olay Yeri ve Ulke     : {}, {}", acled.location, acled.country),
-                            format!("Olay Tarihi           : {}", acled.event_date),
-                            format!("Taktik Olay Turu      : {} / {}", acled.event_type, acled.sub_event_type),
-                            format!("Dogrulanmis Zayiat    : {} Kisi (Fatalities)", acled.fatalities),
-                            format!("Birincil Taraf Aktoru : {}", acled.actor1),
-                            format!("Karsi Taraf Aktoru    : {}", acled.actor2.as_deref().unwrap_or("Belirtilmedi")),
-                            "--- OLAY ISTIHBARAT NOTU ---".to_string(),
-                            format!("Olay Detayi           : {}", acled.notes),
-                        ],
-                    );
-                    return true;
+                    return Self::open_item_dossier(st, 50, row_idx);
+                } else if row_idx < q_len.saturating_add(f_len) {
+                    return Self::open_item_dossier(st, 51, row_idx - q_len);
+                } else {
+                    return Self::open_item_dossier(st, 52, row_idx - q_len - f_len);
                 }
             }
             _ => {}
@@ -503,33 +465,79 @@ impl App {
 
 
     pub(super) fn open_help_dialog(st: &mut AppState) {
+        let web_url = crate::web_map::active_url()
+            .unwrap_or_else(|| "http://127.0.0.1:8090".to_string());
+        if argus_core::is_en() {
+            st.open_dialog(
+                "PROJECT SENTINEL v2: OPERATOR MANUAL & SHORTCUTS (?)",
+                vec![
+                    "=== 1. WORKSPACES, NAV RAIL & COMMAND PALETTE ===".to_string(),
+                    "> [Ctrl+K]       : Command Palette (Views, Regions, Layers, AI, DVR & Live Targets)".to_string(),
+                    "> [Ctrl+N]       : Toggle Left Navigation Rail (Full / Compact Icon / Hidden)".to_string(),
+                    "> [Alt+G]        : Switch Interface Language live (EN <-> TR)".to_string(),
+                    "> [F1] COMMAND   : Gotham OpsDeck ([Alt+L] Layout | [1-5] Bottom Dock | [Z] Fullscreen)".to_string(),
+                    "> [F2] GEOINT    : Tactical Map, Layer Sidebar, [G] Go-To & [OSM POI Scan]".to_string(),
+                    "> [F3] AIR       : Global ADS-B Airspace Radar, AOR Filters, Photos & Routes".to_string(),
+                    "> [F4] SEA       : Live AIS Maritime Fleet, 6-Strait Gatekeeper & Dark-Ship DR".to_string(),
+                    "> [F5] SIGINT    : Live KiwiSDR HF (/SND), World Radio FM & [3] DF/TDoA Locator".to_string(),
+                    "> [F6] OSINT     : Crisis News [0-4], GDELT Conflicts [5], EVI & 32-Country CII".to_string(),
+                    "> [F7] CYBERINT  : Hybrid Shodan+BGP+Port Scan, [Ctrl+P] Graph Pivot & [GLEIF LEI]".to_string(),
+                    "> [F8] SATINT    : CelesTrak SGP4 Polar Radar, Recon Windows & SatNOGS TX DB".to_string(),
+                    "> [F9] MASINT    : Seismic [1], Thermal [2], CBRN [3], NOTAM [4], Alerts [5]".to_string(),
+                    "> [F10 / F11]    : Tactical Notepad & Reports / Calculator & [2] SunCalc Chronolocation".to_string(),
+                    "> [F12] SENSORS  : Live Sensor Ops Center (Sparklines, Circuit Breaker, Pause/Refresh)".to_string(),
+                    "--- 2. ANALYSIS WORKBENCH, ONTOLOGY GRAPH & SQLITE VAULT ---".to_string(),
+                    "> [Ctrl+W]       : Case & ACH Workbench (NATO A1-F6, Competing Hypotheses, ICD 203)".to_string(),
+                    "> [Ctrl+G]       : SQLite FTS5 Intelligence Vault Search (7-day tracks & archive)".to_string(),
+                    "> [Ctrl+B]       : Add selected target/entity as Admiralty-graded evidence to Case".to_string(),
+                    "> [L]            : Gotham Link Analysis Graph ([1/2] Hops | [Enter] Pivot | [S] STIX)".to_string(),
+                    "--- 3. AI ANALYST (GEMINI / LOCAL OLLAMA — ICD 203 STANDARD) ---".to_string(),
+                    "> [Shift+A/Ctrl+A]: Open AI SITREP (1:Flashpoint 2:Target 3:Region 4:Custom 5:OPFOR 6:Delta)".to_string(),
+                    "> [F] (in AI)    : Ask multi-turn follow-up question on the active briefing".to_string(),
+                    "> [K / H / E]    : Save Markdown (K) │ Export HTML Deck (H) │ Append to Notes (E)".to_string(),
+                    "--- 4. GOD'S EYE OPTICS, QUERY ENGINE, COCKPIT, WHITEBOARD & CLI ---".to_string(),
+                    "> [T / Alt+1-6]  : Sensor Optics (Graphite / NVG / FLIR / CRT / Noir / Omarchy)".to_string(),
+                    "> [:]            : Analyst Query Bar (alt>35000 mil, near:Incirlik 300, sat:ISS pass)".to_string(),
+                    "> [Y / K / X]    : Nearby Radar Ring (Y) │ 50NM TCAS Cockpit (K) │ Whiteboard (X)".to_string(),
+                    format!("> [Shift+W / Web]: Live Leaflet Web Map at {}", web_url),
+                    "> [CLI]          : `argus-osint --lang en` │ `--doctor` │ `--mcp` (18 MCP v2 tools)".to_string(),
+                ],
+            );
+            return;
+        }
         st.open_dialog(
-            "PROJECT SENTINEL: KULLANICI KILAVUZU & KISAYOLLAR (F12 / ?)",
+            "PROJECT SENTINEL v2: KULLANICI KILAVUZU & KISAYOLLAR (?)",
             vec![
-                "=== 1. CALISMA ALANLARI & KOMUT PALETI (Ctrl+K) ===".to_string(),
+                "=== 1. CALISMA ALANLARI, SOL RAY & KOMUT PALETI ===".to_string(),
                 "> [Ctrl+K]       : Komut Paleti (Sekme, Bolge, Katman, AI, DVR ve Canli Hedef Ara)".to_string(),
-                "> [F1] GENEL     : 7 Panelli Komuta Konsolu ([1-7/Tab] Sec │ [Z/Bosluk] Buyut)".to_string(),
-                "> [F2] HARITA    : Taktik Harita, Sol Kenar Cubugu & [G] Koordinata Git (Lat,Lon)".to_string(),
-                "> [F3] HAVA (H)  : Canli ADS-B Hava Sahasi Radari, Mesafe & Kerteriz".to_string(),
-                "> [F4] DENIZ (D) : Canli AIS Deniz Filosu, 6-Bogaz Gatekeeper & Dark-Ship DR".to_string(),
-                "> [F5] SIGINT    : Canli KiwiSDR WebSocket (/SND) HF Alicisi, DSP & EAM".to_string(),
-                "> [F6] OSINT     : Kriz Haberleri [0-4], GDELT Catisma [5] & EVI Gerilim Grafigi".to_string(),
-                "> [F7] SIBER     : Hibrit Kesif (Shodan + RIPE BGP + 16-Port), CISA & IODA ([/] Ara)".to_string(),
-                "> [F8] UYDU      : CelesTrak GP SGP4 Polar Radar Skobu & Gecisler ([/] Ara)".to_string(),
-                "> [F9] MASINT    : Deprem [1], Termal [2], CBRN [3], NOTAM [4], Anomali/Alarm [5]".to_string(),
-                "> [F10/F11]      : Notlar & AI Rapor Arsivi ([/] Dosya/Satir Ara) / Hesap Makinesi".to_string(),
-                "--- 2. HARITA, DVR OYNATICI & SENSOR SAGLIK KONTROLLERI ---".to_string(),
-                "> [API:X/Y]      : Ust cubukta 16 veri kaynaginin canli gecikme ve hata matrisini acar".to_string(),
-                "> [DVR Cubugu]   : [>] Oynat/Duraklat │ [1x/5x/10x] Hiz │ [Arsiv] JSONL │ [Iz] Gunluk Rota".to_string(),
-                "> [Shift+W / WEB]: http://127.0.0.1:8090 uzerinde canli Leaflet haritasini acar".to_string(),
-                "> [G / F / B]    : Odakla / F2'de Koord Git (G) │ Takip (F) │ Izleme Listesi (B)".to_string(),
-                "--- 3. GEMINI AI ANALIST (6 MOD + COK-TURLU TAKIP SORUSU) ---".to_string(),
+                "> [Ctrl+N]       : Sol Navigasyon Rayini Degistir (Genis / Kompakt Ikon / Gizli)".to_string(),
+                "> [Alt+G]        : Arayuz Dilini Canli Degistir (TR <-> EN)".to_string(),
+                "> [F1] KOMUTA    : Gotham OpsDeck ([Alt+L] Duzen │ [1-5] Alt Dock │ [Z] Tam Ekran)".to_string(),
+                "> [F2] HARITA    : Taktik Harita, Katmanlar, [G] Koord Git & [OSM POI Tara]".to_string(),
+                "> [F3] HAVA      : Canli ADS-B Hava Sahasi Radari, AOR Filtreleri, Foto & Rota".to_string(),
+                "> [F4] DENIZ     : Canli AIS Deniz Filosu, 6-Bogaz Gatekeeper & Dark-Ship DR".to_string(),
+                "> [F5] SIGINT    : Canli KiwiSDR HF (/SND), Dunya Radyosu & [3] DF/TDoA Kestirme".to_string(),
+                "> [F6] OSINT     : Kriz Haberleri [0-4], GDELT Catisma [5], EVI & 32-Ulke CII".to_string(),
+                "> [F7] SIBER     : Hibrit Shodan+BGP+Port, [Ctrl+P] Graph Pivot & [GLEIF LEI]".to_string(),
+                "> [F8] UYDU      : CelesTrak SGP4 Polar Radar, Kesif Pencereleri & SatNOGS TX DB".to_string(),
+                "> [F9] MASINT    : Deprem [1], Termal [2], CBRN [3], NOTAM [4], Alarmlar [5]".to_string(),
+                "> [F10 / F11]    : Taktik Not Defteri / Hesap Makinesi & [2] SunCalc Kronolokasyon".to_string(),
+                "> [F12] SENSOR   : Canli Sensor Kontrol Merkezi (Sparkline, Devre Kesici, Duraklat)".to_string(),
+                "--- 2. ANALIZ MASASI, ONTOLOJI GRAFIGI & SQLITE VAULT ---".to_string(),
+                "> [Ctrl+W]       : Vaka & ACH Analiz Masasi (NATO A1-F6, Celisen Hipotezler, ICD 203)".to_string(),
+                "> [Ctrl+G]       : SQLite FTS5 Istihbarat Kasasi Tam Metin Arama (7 gunluk arsiv)".to_string(),
+                "> [Ctrl+B]       : Secili hedefi/varligi Admiralty puanli kanit olarak Vakaya ekle".to_string(),
+                "> [L]            : Gotham Link Analizi Grafigi ([1/2] Hop │ [Enter] Pivot │ [S] STIX)".to_string(),
+                "--- 3. AI ANALIST (GEMINI / YEREL OLLAMA — ICD 203 STANDARDI) ---".to_string(),
                 "> [Shift+A/Ctrl+A]: AI SITREP ac (1:Flashpoint 2:Hedef 3:Bolge 4:Ozel 5:OPFOR 6:Delta)".to_string(),
                 "> [F] Tusu (AI)  : Acik AI brifingi uzerinde cok-turlu takip sorusu sor".to_string(),
-                "> [K / H / E]    : reports/*.md Kaydet (K) │ HTML Brifing (H) │ Notlara Ekle (E)".to_string(),
-                "--- 4. KIWISDR KISA DALGA RADYO & DISA AKTARIM ---".to_string(),
-                "> [S / 1-7 / N]  : SIGINT ses akisi (S) │ Frekans (1-7) │ Sonraki alici (N)".to_string(),
-                "> [Ctrl+E]       : Anlik istihbarat raporunu Markdown olarak disa aktar".to_string(),
+                "> [K / H / E]    : Markdown Kaydet (K) │ HTML Brifing (H) │ Notlara Ekle (E)".to_string(),
+                "--- 4. GOD'S EYE OPTIK, SORGU MOTORU, KOKPIT, WHITEBOARD & CLI ---".to_string(),
+                "> [T / Alt+1-6]  : Sensor Optigi (Graphite / NVG / FLIR / CRT / Noir / Omarchy)".to_string(),
+                "> [:]            : Analist Sorgu Cubugu (alt>35000 mil, near:Incirlik 300, sat:ISS pass)".to_string(),
+                "> [Y / K / X]    : Yakin Temaslar (Y) │ 50NM TCAS Kokpit (K) │ Cizim Tahtasi (X)".to_string(),
+                format!("> [Shift+W / Web]: {} uzerinde canli Leaflet Web Haritasini acar", web_url),
+                "> [CLI]          : `argus-osint --lang en` │ `--doctor` │ `--mcp` (18 MCP v2 araci)".to_string(),
             ],
         );
     }

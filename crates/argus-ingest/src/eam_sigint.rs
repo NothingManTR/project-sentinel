@@ -1,10 +1,10 @@
 use argus_core::state::AppState;
 use argus_core::types::EamMessage;
-use chrono::{NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use parking_lot::RwLock;
 use serde::Deserialize;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
 #[derive(Deserialize)]
@@ -13,10 +13,7 @@ struct EamWatchResponse {
 }
 
 #[derive(Deserialize)]
-#[allow(dead_code)]
 struct EamWatchItem {
-    #[serde(default)]
-    id: String,
     #[serde(rename = "type", default)]
     msg_type: String,
     #[serde(default)]
@@ -28,17 +25,17 @@ struct EamWatchItem {
 }
 
 /// eam.watch üzerinden doğrulanmış gerçek HFGCS EAM mesajlarını çeker
-async fn fetch_live_eams(client: &reqwest::Client, current_snr_db: f32) -> Vec<EamMessage> {
+async fn fetch_live_eams(
+    client: &reqwest::Client,
+    current_snr_db: f32,
+) -> anyhow::Result<Vec<EamMessage>> {
     let url = "https://eam.watch/api/messages";
-    let resp = match client.get(url).send().await {
-        Ok(r) if r.status().is_success() => r,
-        _ => return Vec::new(),
-    };
+    let resp = client.get(url).send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("eam.watch HTTP {}", resp.status());
+    }
 
-    let body = match resp.json::<EamWatchResponse>().await {
-        Ok(b) => b,
-        _ => return Vec::new(),
-    };
+    let body = resp.json::<EamWatchResponse>().await?;
 
     let mut messages = Vec::new();
 
@@ -49,9 +46,10 @@ async fn fetch_live_eams(client: &reqwest::Client, current_snr_db: f32) -> Vec<E
                 continue;
             }
 
-            let timestamp = NaiveDateTime::parse_from_str(&item.time, "%Y-%m-%d %H:%M:%S")
+            let parsed_ts = NaiveDateTime::parse_from_str(item.time.trim(), "%Y-%m-%d %H:%M:%S")
                 .map(|ndt| ndt.and_utc())
-                .unwrap_or_else(|_| Utc::now());
+                .or_else(|_| DateTime::parse_from_rfc3339(item.time.trim()).map(|dt| dt.with_timezone(&Utc)));
+            let timestamp = parsed_ts.unwrap_or_else(|_| Utc::now());
 
             let is_flash = item.msg_type.to_uppercase().contains("SKYKING")
                 || content.to_uppercase().contains("SKYKING")
@@ -71,12 +69,13 @@ async fn fetch_live_eams(client: &reqwest::Client, current_snr_db: f32) -> Vec<E
                 station.clone()
             };
 
+            let length_chars = content.chars().count();
             messages.push(EamMessage {
                 timestamp,
                 frequency_khz: 11175.0,
                 mode: "USB".to_string(),
                 preamble,
-                length_chars: content.len(),
+                length_chars,
                 content,
                 auth_station: station,
                 raw_signal_snr_db: current_snr_db,
@@ -85,7 +84,7 @@ async fn fetch_live_eams(client: &reqwest::Client, current_snr_db: f32) -> Vec<E
         }
     }
 
-    messages
+    Ok(messages)
 }
 
 /// Gerçek HFGCS EAM API dinleyicisi (Sahte şelale üretimi kaldırıldı; şelale kiwisdr.rs gerçek DFT'den beslenir)
@@ -101,18 +100,29 @@ pub async fn start_sigint_worker(state: Arc<RwLock<AppState>>) {
             let st = state.read();
             (st.sdr_rssi_dbm + 120.0).max(0.0)
         };
-        let live_eams = fetch_live_eams(&client, current_snr).await;
-        if !live_eams.is_empty() {
-            let mut st = state.write();
-            for msg in live_eams {
-                if !st
-                    .eam_messages
-                    .iter()
-                    .any(|m| m.content == msg.content && m.timestamp == msg.timestamp)
-                {
-                    st.eam_messages.push(msg);
-                    st.total_events_received += 1;
+        let t0 = Instant::now();
+        match fetch_live_eams(&client, current_snr).await {
+            Ok(live_eams) => {
+                let cnt = live_eams.len();
+                let mut st = state.write();
+                for msg in live_eams {
+                    if !st.eam_messages.iter().any(|m| {
+                        m.content == msg.content
+                            && m.auth_station == msg.auth_station
+                            && (m.timestamp - msg.timestamp).num_seconds().abs() < 120
+                    }) {
+                        st.eam_messages.push(msg);
+                        st.total_events_received += 1;
+                    }
                 }
+                st.record_feed_ok("HFGCS EAM", t0.elapsed().as_millis() as u64, cnt);
+            }
+            Err(e) => {
+                state.write().record_feed_err(
+                    "HFGCS EAM",
+                    e.to_string(),
+                    t0.elapsed().as_millis() as u64,
+                );
             }
         }
         sleep(Duration::from_secs(30)).await;

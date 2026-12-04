@@ -16,12 +16,14 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
     }
     frame.render_widget(Clear, area);
 
+    let live_strip_h = if area.height >= 24 { 7 } else { 0 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(4), // Shodan Canlı Sorgu Terminali & Hızlı Hedefler
-            Constraint::Length(6), // Shodan Host Recon Önbellek Sonucu
-            Constraint::Min(8),    // CISA KEV & IODA Siber Olaylar
+            Constraint::Length(4),            // Shodan Canlı Sorgu Terminali & Hızlı Hedefler
+            Constraint::Length(6),            // Shodan Host Recon Önbellek Sonucu
+            Constraint::Min(8),               // CISA KEV & IODA Siber Olaylar
+            Constraint::Length(live_strip_h), // S-5 RIPE RIS Live BGP + W-4 OONI Sansür
         ])
         .split(area);
 
@@ -36,13 +38,15 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
         Span::styled("  [Enter: Tara]  Hizli: ", Style::default().fg(FG_MUTED)),
     ];
 
-    let mut px = chunks[0].x
-        + 1
-        + line2.iter().map(|s| s.content.chars().count() as u16).sum::<u16>();
+    let mut px = chunks[0]
+        .x
+        .saturating_add(1)
+        .saturating_add(line2.iter().map(|s| s.content.chars().count() as u16).sum::<u16>());
+    let right_limit = chunks[0].x.saturating_add(chunks[0].width.saturating_sub(1));
     for (idx, ip) in presets.iter().enumerate() {
         let lbl = format!("[{}]", ip);
         let w = lbl.chars().count() as u16;
-        if px + w < chunks[0].x + chunks[0].width {
+        if px.saturating_add(w) <= right_limit {
             state.hit_tester.register(
                 Rect {
                     x: px,
@@ -57,14 +61,67 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
                 Style::default().fg(TELETEXT_YELLOW).bg(BG_SURFACE).add_modifier(Modifier::BOLD),
             ));
             line2.push(Span::raw(" "));
-            px += w + 1;
+            px = px.saturating_add(w).saturating_add(1);
         }
     }
+    let pivot_lbl = if state.cyber_pivot_running {
+        " [PIVOT TARANIYOR...] "
+    } else {
+        " [Ctrl+P: Graph Pivot] "
+    };
+    let pw = pivot_lbl.chars().count() as u16;
+    if px.saturating_add(pw) <= right_limit {
+        state.hit_tester.register(
+            Rect { x: px, y: chunks[0].y + 2, width: pw, height: 1 },
+            HitTarget::CyberPivotTrigger,
+        );
+        line2.push(Span::styled(
+            pivot_lbl,
+            Style::default()
+                .fg(TELETEXT_BLACK)
+                .bg(if state.cyber_pivot_running { TELETEXT_YELLOW } else { TELETEXT_MAGENTA })
+                .add_modifier(Modifier::BOLD),
+        ));
+        line2.push(Span::raw(" "));
+        px = px.saturating_add(pw).saturating_add(1);
+    }
+    let gleif_lbl = if state.gleif_running {
+        " [LEI..] "
+    } else {
+        " [GLEIF LEI] "
+    };
+    let gw = gleif_lbl.chars().count() as u16;
+    if px.saturating_add(gw) <= right_limit {
+        state.hit_tester.register(
+            Rect { x: px, y: chunks[0].y + 2, width: gw, height: 1 },
+            HitTarget::GleifLookupTrigger,
+        );
+        line2.push(Span::styled(
+            gleif_lbl,
+            Style::default()
+                .fg(TELETEXT_BLACK)
+                .bg(if state.gleif_running { TELETEXT_YELLOW } else { TELETEXT_GREEN })
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
 
+    use argus_core::i18n::t;
     let query_p = Paragraph::new(vec![
         Line::from(vec![
-            Span::styled("SHODAN + RIPE BGP + CANLI PORT KESIF TERMINALI ", Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD)),
-            Span::styled("│ [HIBRIT ALTYAPI, ASN & TCP/BANNER TARAMA]", Style::default().fg(TELETEXT_GREEN)),
+            Span::styled(
+                t(
+                    "SHODAN + RIPE BGP + CANLI PORT KESIF TERMINALI ",
+                    "SHODAN + RIPE BGP + LIVE PORT RECON TERMINAL ",
+                ),
+                Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                t(
+                    "│ [HIBRIT ALTYAPI, ASN & TCP/BANNER TARAMA]",
+                    "│ [HYBRID INFRA, ASN, GRAPH PIVOT & GLEIF LEI]",
+                ),
+                Style::default().fg(TELETEXT_GREEN),
+            ),
         ]),
         Line::from(line2),
     ])
@@ -73,7 +130,10 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(BORDER_ACTIVE))
-            .title(" [ CYBERINT // HIBRIT ALTYAPI, BGP & CANLI PORT KESIF TERMINALI ] ")
+            .title(t(
+                " [ CYBERINT // HIBRIT ALTYAPI, BGP & CANLI PORT KESIF TERMINALI ] ",
+                " [ CYBERINT // HYBRID RECON, BGP PIVOT & CORPORATE LEI TERMINAL ] ",
+            ))
             .style(Style::default().bg(BG_PANEL).fg(FG_PRIMARY)),
     );
     frame.render_widget(query_p, chunks[0]);
@@ -113,9 +173,22 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
                 Span::styled(vulns_str, Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD)),
             ]),
         ]
+    } else if !state.gleif_results.is_empty() {
+        let mut glines = vec![Line::from(Span::styled(
+            format!("GLEIF LEI KURUMSAL SAHIPLIK SONUCLARI ({} kayit — Ontolojiye eklendi):", state.gleif_results.len()),
+            Style::default().fg(TELETEXT_GREEN).add_modifier(Modifier::BOLD),
+        ))];
+        for g in state.gleif_results.iter().take(3) {
+            glines.push(Line::from(vec![
+                Span::styled(format!("{} ", g.lei), Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("│ {} ", g.legal_name), Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("│ {}, {} [{}]", g.city, g.country, g.status), Style::default().fg(FG_PRIMARY)),
+            ]));
+        }
+        glines
     } else {
         vec![Line::from(Span::styled(
-            "Hedef IP yazin ve canli Shodan InternetDB + GeoIP sorgusu icin [Enter] tusuna basin veya hizli IP secin.",
+            "Hedef IP veya Kurum Adi yazin: [Enter] Shodan+BGP | [Ctrl+P] Graph Pivot | [GLEIF LEI] Sirket/Armator Sorgusu",
             Style::default().fg(FG_SECONDARY),
         ))]
     };
@@ -235,5 +308,88 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
         let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .style(Style::default().fg(TELETEXT_CYAN).bg(BG_SURFACE));
         frame.render_stateful_widget(sb, chunks[2], &mut sb_state);
+    }
+
+    // 4. S-5 RIPE RIS Live BGP Anomalileri + W-4 OONI Küresel Sansür Ölçümleri
+    if live_strip_h > 0 {
+        let bot_cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+            .split(chunks[3]);
+
+        let mut bgp_lines = Vec::new();
+        if state.bgp_live_events.is_empty() {
+            bgp_lines.push(Line::from(Span::styled(
+                "RIPE RIS Live WebSocket (rrc00) canli BGP prefix/origin izleniyor...",
+                Style::default().fg(FG_MUTED),
+            )));
+        } else {
+            for ev in state.bgp_live_events.iter().rev().take(5) {
+                let col = if ev.event_kind == "ORIGIN-CHANGE" {
+                    TELETEXT_RED
+                } else {
+                    TELETEXT_YELLOW
+                };
+                bgp_lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("{} ", ev.timestamp.format("%H:%M:%S")),
+                        Style::default().fg(FG_MUTED),
+                    ),
+                    Span::styled(
+                        format!("[{}] ", ev.event_kind),
+                        Style::default().fg(col).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!("{} ({})", ev.prefix, ev.asn),
+                        Style::default().fg(FG_PRIMARY),
+                    ),
+                ]));
+            }
+        }
+        let bgp_p = Paragraph::new(bgp_lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER_DIM))
+                .title(format!(" [ S-5: RIPE RIS LIVE BGP ({}) ] ", state.bgp_live_events.len()))
+                .style(Style::default().bg(BG_PANEL)),
+        );
+        frame.render_widget(bgp_p, bot_cols[0]);
+
+        let mut ooni_lines = Vec::new();
+        if state.censorship_events.is_empty() {
+            ooni_lines.push(Line::from(Span::styled(
+                "OONI kuresel internet sansuru/engelleme olcumleri bekleniyor...",
+                Style::default().fg(FG_MUTED),
+            )));
+        } else {
+            for c in state.censorship_events.iter().take(5) {
+                let (tag, col) = if c.confirmed_blocked {
+                    ("ENGEL", TELETEXT_RED)
+                } else {
+                    ("ANOM ", TELETEXT_YELLOW)
+                };
+                ooni_lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("[{}] ", c.country_code),
+                        Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("{} ", tag), Style::default().fg(col).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        format!("{:<14} ({} olcum)", c.target, c.anomaly_count),
+                        Style::default().fg(FG_PRIMARY),
+                    ),
+                ]));
+            }
+        }
+        let ooni_p = Paragraph::new(ooni_lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER_DIM))
+                .title(format!(" [ W-4: OONI SANSUR / ERISIM ({}) ] ", state.censorship_events.len()))
+                .style(Style::default().bg(BG_PANEL)),
+        );
+        frame.render_widget(ooni_p, bot_cols[1]);
     }
 }

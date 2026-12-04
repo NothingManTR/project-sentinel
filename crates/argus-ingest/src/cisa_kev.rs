@@ -1,5 +1,5 @@
 use argus_core::types::{CyberIncident, ThreatSeverity};
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 
 pub struct CisaKevClient {
     client: reqwest::Client,
@@ -32,35 +32,46 @@ impl CisaKevClient {
         for url in urls {
             if let Ok(resp) = self.client.get(url).send().await {
                 if resp.status().is_success() {
-                    if let Ok(json) = resp.json::<serde_json::Value>().await {
-                        let mut incidents = Vec::new();
-                        if let Some(vulns) = json.get("vulnerabilities").and_then(|v| v.as_array()) {
-                            for item in vulns.iter().rev().take(40) {
-                                let cve = item["cveID"].as_str().unwrap_or("").to_string();
-                                let product = item["product"].as_str().unwrap_or("Sistem").to_string();
-                                let vendor = item["vendorProject"].as_str().unwrap_or("Vendor").to_string();
-                                let name = item["vulnerabilityName"].as_str().unwrap_or("Zafiyet").to_string();
+                    if let Ok(bytes) = crate::read_bytes_limited(resp, 12 * 1024 * 1024).await {
+                        if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                            let mut incidents = Vec::new();
+                            if let Some(vulns) = json.get("vulnerabilities").and_then(|v| v.as_array()) {
+                                for item in vulns.iter().rev().take(40) {
+                                    let cve = item["cveID"].as_str().unwrap_or("").trim().to_string();
+                                    if cve.is_empty() {
+                                        continue;
+                                    }
+                                    let product = item["product"].as_str().unwrap_or("Sistem").to_string();
+                                    let vendor = item["vendorProject"].as_str().unwrap_or("Vendor").to_string();
+                                    let name = item["vulnerabilityName"].as_str().unwrap_or("Zafiyet").to_string();
+                                    let timestamp = item["dateAdded"]
+                                        .as_str()
+                                        .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
+                                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                                        .map(|dt| dt.and_utc())
+                                        .unwrap_or_else(Utc::now);
 
-                                incidents.push(CyberIncident {
-                                    id: cve.clone(),
-                                    event_type: "CISA-KEV".to_string(),
-                                    title: format!("{} / {}", vendor, product),
-                                    target: name,
-                                    severity: ThreatSeverity::Critical,
-                                    cve: Some(cve),
-                                    asn: None,
-                                    timestamp: Utc::now(),
-                                });
+                                    incidents.push(CyberIncident {
+                                        id: cve.clone(),
+                                        event_type: "CISA-KEV".to_string(),
+                                        title: format!("{} / {}", vendor, product),
+                                        target: name,
+                                        severity: ThreatSeverity::Critical,
+                                        cve: Some(cve),
+                                        asn: None,
+                                        timestamp,
+                                    });
+                                }
                             }
-                        }
-                        if !incidents.is_empty() {
-                            return Ok(incidents);
+                            if !incidents.is_empty() {
+                                return Ok(incidents);
+                            }
                         }
                     }
                 }
             }
         }
 
-        Ok(Vec::new())
+        anyhow::bail!("CISA KEV kaynaklarina erisilemedi")
     }
 }

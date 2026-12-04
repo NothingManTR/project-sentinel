@@ -2,30 +2,80 @@ pub mod acled;
 pub mod aircraft_photo;
 pub mod airspace_warnings;
 pub mod aisstream;
+pub mod aprs_ogn;
 pub mod celestrak;
 pub mod cisa_kev;
+pub mod cyber_pivot;
+pub mod cyclones_wfigs;
 pub mod defcon_osint;
 pub mod eam_sigint;
 pub mod flight_schedule;
 pub mod gemini_intel;
+pub mod gleif_corp;
+pub mod gnss_grid;
+pub mod hazards;
+pub mod hf_prop;
 pub mod ioda_outages;
 pub mod kiwisdr;
+pub mod kiwisdr_df;
+pub mod local_sdr_adsb;
 pub mod nasa_firms;
 pub mod news_wire;
+pub mod nga_msi;
 pub mod noaa_space;
 pub mod opensky;
+pub mod overpass_poi;
+pub mod ris_live;
 pub mod safecast_radiation;
+pub mod sanctions;
+pub mod satnogs;
 pub mod shodan;
 pub mod sigint_dsp;
+pub mod sondehub;
+pub mod space_ops;
 pub mod subsea_cables;
+pub mod supervisor;
 pub mod usgs_seismic;
+pub mod war_monitor;
 pub mod weather_owm;
+pub mod world_radio;
 
 use argus_core::state::AppState;
 use parking_lot::RwLock;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tokio::time::{sleep, Duration};
+
+static WEBHOOK_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+/// Akış bazlı (chunked) HTTP yanıtını bellek taşmasına karşı üst sınırla okur.
+pub(crate) async fn read_bytes_limited(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> anyhow::Result<Vec<u8>> {
+    if let Some(len) = resp.content_length() {
+        if len as usize > max_bytes {
+            anyhow::bail!("HTTP yanit boyutu limiti asti ({} > {})", len, max_bytes);
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            anyhow::bail!("HTTP yanit akisi {} bayt limitini asti", max_bytes);
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// Akış bazlı HTTP metin yanıtını üst bayt sınırı ile okur.
+pub(crate) async fn read_text_limited(
+    resp: reqwest::Response,
+    max_bytes: usize,
+) -> anyhow::Result<String> {
+    let bytes = read_bytes_limited(resp, max_bytes).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
 
 /// Tüm asenkron canlı veri toplayıcılarını Tokio görev havuzunda başlatır
 pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
@@ -50,7 +100,12 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
                         if let (Some(lat), Some(lon)) =
                             (json["latitude"].as_f64(), json["longitude"].as_f64())
                         {
-                            if lat != 0.0 && lon != 0.0 && lat.abs() <= 90.0 && lon.abs() <= 180.0 {
+                            if !(lat == 0.0 && lon == 0.0)
+                                && lat.is_finite()
+                                && lon.is_finite()
+                                && lat.abs() <= 90.0
+                                && lon.abs() <= 180.0
+                            {
                                 detected = Some((lat, lon));
                             }
                         }
@@ -69,8 +124,9 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
                             if let (Some(lat), Some(lon)) =
                                 (json["lat"].as_f64(), json["lon"].as_f64())
                             {
-                                if lat != 0.0
-                                    && lon != 0.0
+                                if !(lat == 0.0 && lon == 0.0)
+                                    && lat.is_finite()
+                                    && lon.is_finite()
                                     && lat.abs() <= 90.0
                                     && lon.abs() <= 180.0
                                 {
@@ -97,10 +153,14 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
     }
 
     // 1. AISStream WebSocket Görevi (Deniz Trafiği)
-    if let Some(key) = &cfg.api_keys.aisstream_key {
+    if let Some(key) = cfg
+        .api_keys
+        .aisstream_key
+        .as_ref()
+        .filter(|k| !k.trim().is_empty())
+    {
         let client = aisstream::AisStreamClient::new(Some(key.clone()));
         let st = Arc::clone(&state);
-        state.write().record_feed_ok("AISStream VHF", 0, 0);
         tokio::spawn(async move {
             client.run_listener(st).await;
         });
@@ -144,7 +204,12 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
     }
 
     // 3. NASA FIRMS Termal Yangın / Patlama Görevi
-    if let Some(key) = &cfg.api_keys.nasa_firms_key {
+    if let Some(key) = cfg
+        .api_keys
+        .nasa_firms_key
+        .as_ref()
+        .filter(|k| !k.trim().is_empty())
+    {
         let client = nasa_firms::NasaFirmsClient::new(Some(key.clone()));
         let st = Arc::clone(&state);
         tokio::spawn(async move {
@@ -173,7 +238,12 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
 
     // 4. Çatışma ve Askeri Olaylar Görevi (ACLED birincil + Anahtarsız GDELT v2 15-dk CAMEO yedeği + EVI)
     {
-        let client = acled::AcledClient::new(cfg.acled.email.clone(), cfg.acled.password.clone());
+        let client = acled::AcledClient::with_urls(
+            cfg.acled.email.clone(),
+            cfg.acled.password.clone(),
+            cfg.acled.token_url.clone(),
+            cfg.acled.api_url.clone(),
+        );
         let st = Arc::clone(&state);
         tokio::spawn(async move {
             loop {
@@ -346,14 +416,12 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
     // 10. SIGINT & HFGCS EAM Görevi + Canlı KiwiSDR Kısa Dalga Ses/Spektrum İstemcisi
     {
         let st = Arc::clone(&state);
-        state.write().record_feed_ok("HFGCS EAM", 0, 0);
         tokio::spawn(async move {
             eam_sigint::start_sigint_worker(st).await;
         });
     }
     {
         let st = Arc::clone(&state);
-        state.write().record_feed_ok("KiwiSDR HF", 0, 0);
         tokio::spawn(async move {
             kiwisdr::run_kiwisdr_worker(st).await;
         });
@@ -512,6 +580,7 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
                 {
                     let mut lock = st.write();
                     argus_core::fusion::recompute_fusion_and_anomalies(&mut lock);
+                    lock.correlate_base_sorties();
                     let cnt = lock.fusion_clusters.len() + lock.track_anomalies.len();
                     lock.record_feed_ok("K-4 Fuzyon", t0.elapsed().as_millis() as u64, cnt);
                 }
@@ -533,16 +602,550 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
             loop {
                 let jam_snapshot = st.read().gps_jamming_zones.clone();
                 let t0 = Instant::now();
-                let warnings = airspace_warnings::fetch_airspace_warnings(&client, &jam_snapshot).await;
-                if !warnings.is_empty() {
-                    let cnt = warnings.len();
+                let (warnings, sigmet_ok) =
+                    airspace_warnings::fetch_airspace_warnings_with_status(&client, &jam_snapshot)
+                        .await;
+                let cnt = warnings.len();
+                {
                     let mut lock = st.write();
-                    lock.airspace_warnings = warnings;
-                    lock.record_feed_ok("NOTAM/SIGMET", t0.elapsed().as_millis() as u64, cnt);
-                } else {
-                    st.write().record_feed_err("NOTAM/SIGMET", "Uyari alinamadi", t0.elapsed().as_millis() as u64);
+                    if !warnings.is_empty() {
+                        lock.airspace_warnings = warnings;
+                    }
+                    if sigmet_ok {
+                        lock.record_feed_ok("NOTAM/SIGMET", t0.elapsed().as_millis() as u64, cnt);
+                    } else {
+                        lock.record_feed_err(
+                            "NOTAM/SIGMET",
+                            "SIGMET API erisilemedi (yalnizca NOTAM/JAM aktif)",
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
                 }
                 sleep(Duration::from_secs(120)).await;
+            }
+        });
+    }
+
+    // 17. S-1: NGA MSI (NAVAREA Askeri Atış Poligonları + ASAM + MODU)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = nga_msi::NgaMsiClient::new();
+            loop {
+                let t0 = Instant::now();
+                match client.fetch_all().await {
+                    Ok(items) => {
+                        let cnt = items.len();
+                        let mut lock = st.write();
+                        lock.maritime_warnings = items;
+                        lock.total_events_received += cnt as u64;
+                        lock.record_feed_ok("NGA MSI NAVAREA", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "NGA MSI NAVAREA",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                sleep(Duration::from_secs(600)).await;
+            }
+        });
+    }
+
+    // 18. S-2: SondeHub v2 Stratosferik & Yakın-Uzay Balon Ağı
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = sondehub::SondeHubClient::new();
+            loop {
+                let t0 = Instant::now();
+                match client.fetch_live_balloons().await {
+                    Ok(balloons) => {
+                        let cnt = balloons.len();
+                        let mut lock = st.write();
+                        lock.strat_balloons = balloons;
+                        lock.total_events_received += cnt as u64;
+                        lock.record_feed_ok("SondeHub Balon", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "SondeHub Balon",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                sleep(Duration::from_secs(90)).await;
+            }
+        });
+    }
+
+    // 19. S-3: APRS-IS & Open Glider Network (OGN) Canlı Kara / SAR / FLARM / İHA Akışı
+    {
+        let st1 = Arc::clone(&state);
+        tokio::spawn(async move {
+            aprs_ogn::run_aprs_ogn_stream("rotate.aprs2.net:14580", "APRS", "APRS-IS Kara/SAR", st1)
+                .await;
+        });
+        let st2 = Arc::clone(&state);
+        tokio::spawn(async move {
+            aprs_ogn::run_aprs_ogn_stream("aprs.glidernet.org:14580", "OGN", "OGN FLARM/IHA", st2)
+                .await;
+        });
+    }
+
+    // 20. S-4: Uzay Operasyonları (Launch Library 2 Roket Fırlatmaları + NASA DSN Now)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = space_ops::SpaceOpsClient::new();
+            let mut tick = 0u64;
+            loop {
+                if tick.is_multiple_of(10) {
+                    let t0 = Instant::now();
+                    match client.fetch_upcoming_launches().await {
+                        Ok(launches) => {
+                            let cnt = launches.len();
+                            let mut lock = st.write();
+                            lock.rocket_launches = launches;
+                            lock.record_feed_ok(
+                                "Launch Library 2",
+                                t0.elapsed().as_millis() as u64,
+                                cnt,
+                            );
+                        }
+                        Err(e) => {
+                            st.write().record_feed_err(
+                                "Launch Library 2",
+                                e.to_string(),
+                                t0.elapsed().as_millis() as u64,
+                            );
+                        }
+                    }
+                }
+                let t1 = Instant::now();
+                match client.fetch_nasa_dsn_now().await {
+                    Ok(links) => {
+                        let cnt = links.len();
+                        let mut lock = st.write();
+                        lock.dsn_links = links;
+                        lock.record_feed_ok("NASA DSN Now", t1.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "NASA DSN Now",
+                            e.to_string(),
+                            t1.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                tick = tick.wrapping_add(1);
+                sleep(Duration::from_secs(90)).await;
+            }
+        });
+    }
+
+    // 21. S-5: RIPE RIS Live Saniye-Altı BGP WebSocket Akışı
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            ris_live::run_ris_live_monitor(st).await;
+        });
+    }
+
+    // 22. S-6: Reverse Beacon Network (RBN) Canlı HF Yayılım Akışı
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            hf_prop::run_rbn_hf_propagation(st).await;
+        });
+    }
+
+    // 23. S-7 (GDACS + NASA EONET) & S-10 (AviationWeather METAR)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = hazards::HazardsAndMetarClient::new();
+            let mut tick = 0u64;
+            loop {
+                if tick.is_multiple_of(2) {
+                    let t0 = Instant::now();
+                    match client.fetch_natural_events().await {
+                        Ok(evs) => {
+                            let cnt = evs.len();
+                            let mut lock = st.write();
+                            lock.natural_events = evs;
+                            lock.total_events_received += cnt as u64;
+                            lock.record_feed_ok("GDACS/EONET Afet", t0.elapsed().as_millis() as u64, cnt);
+                        }
+                        Err(e) => {
+                            st.write().record_feed_err(
+                                "GDACS/EONET Afet",
+                                e.to_string(),
+                                t0.elapsed().as_millis() as u64,
+                            );
+                        }
+                    }
+                }
+                let t1 = Instant::now();
+                match client.fetch_strategic_metars().await {
+                    Ok(metars) => {
+                        let cnt = metars.len();
+                        let mut lock = st.write();
+                        lock.metar_reports = metars;
+                        lock.record_feed_ok("Aviation METAR", t1.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "Aviation METAR",
+                            e.to_string(),
+                            t1.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                tick = tick.wrapping_add(1);
+                sleep(Duration::from_secs(300)).await;
+            }
+        });
+    }
+
+    // 24. War Monitor Paketi: W-3 Polymarket Jeopolitik + W-4 OONI Sansür + W-1 DeepState Cephe Poligonları
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = war_monitor::WarMonitorClient::new();
+            let mut tick = 0u64;
+            loop {
+                let t0 = Instant::now();
+                let run_ooni = tick.is_multiple_of(2);
+                let run_front = tick.is_multiple_of(10);
+
+                let (poly_res, ooni_res, front_res) = tokio::join!(
+                    client.fetch_polymarket_geopolitics(),
+                    async {
+                        if run_ooni {
+                            Some(client.fetch_ooni_censorship().await)
+                        } else {
+                            None
+                        }
+                    },
+                    async {
+                        if run_front {
+                            Some(client.fetch_frontline_geojson().await)
+                        } else {
+                            None
+                        }
+                    }
+                );
+                let elapsed = t0.elapsed().as_millis() as u64;
+
+                match poly_res {
+                    Ok(odds) => {
+                        let cnt = odds.len();
+                        let mut lock = st.write();
+                        lock.geo_markets = odds;
+                        lock.record_feed_ok("Polymarket Geo", elapsed, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err("Polymarket Geo", e.to_string(), elapsed);
+                    }
+                }
+
+                if let Some(res) = ooni_res {
+                    match res {
+                        Ok(cens) => {
+                            let cnt = cens.len();
+                            let mut lock = st.write();
+                            lock.censorship_events = cens;
+                            lock.record_feed_ok("OONI Sansur", elapsed, cnt);
+                        }
+                        Err(e) => {
+                            st.write().record_feed_err("OONI Sansur", e.to_string(), elapsed);
+                        }
+                    }
+                }
+
+                if let Some(res) = front_res {
+                    match res {
+                        Ok(zones) => {
+                            let cnt = zones.len();
+                            let mut lock = st.write();
+                            lock.frontline_zones = zones;
+                            lock.record_feed_ok("DeepState Cephe", elapsed, cnt);
+                        }
+                        Err(e) => {
+                            st.write().record_feed_err("DeepState Cephe", e.to_string(), elapsed);
+                        }
+                    }
+                }
+
+                tick = tick.wrapping_add(1);
+                sleep(Duration::from_secs(180)).await;
+            }
+        });
+    }
+
+    // 25. Faz 3: Dünya Radyosu (Radio Browser API — 0 Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(14))
+                .user_agent("ProjectSentinel-OSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                let (clat, clon) = {
+                    let lock = st.read();
+                    (lock.map_center_lat, lock.map_center_lon)
+                };
+                let t0 = Instant::now();
+                match world_radio::fetch_world_radios(&client, clat, clon).await {
+                    Ok(stations) => {
+                        let cnt = stations.len();
+                        let mut lock = st.write();
+                        lock.world_radios = stations;
+                        if lock.active_world_radio_idx >= cnt {
+                            lock.active_world_radio_idx = 0;
+                        }
+                        lock.record_feed_ok("Dunya Radyosu", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "Dunya Radyosu",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                sleep(Duration::from_secs(600)).await;
+            }
+        });
+    }
+
+    // 26. Faz 3: GNSS Bütünlük Izgarası (adsb.lol NIC/NACp — 0 Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(12))
+                .user_agent("ProjectSentinel-OSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                let (clat, clon) = {
+                    let lock = st.read();
+                    (lock.station_lat, lock.station_lon)
+                };
+                let t0 = Instant::now();
+                match gnss_grid::fetch_gnss_integrity_grid(&client, clat, clon).await {
+                    Ok(cells) => {
+                        let cnt = cells.len();
+                        let mut lock = st.write();
+                        lock.gnss_grid = cells;
+                        lock.record_feed_ok("GNSS Izgara", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "GNSS Izgara",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                sleep(Duration::from_secs(120)).await;
+            }
+        });
+    }
+
+    // 27. Faz 3: NOAA NHC Siklonlar + WFIGS Yangın Çevre Poligonları (0 Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(16))
+                .user_agent("ProjectSentinel-OSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                let t0 = Instant::now();
+                match cyclones_wfigs::fetch_cyclones_and_fire_perimeters(&client).await {
+                    Ok((cyclones, perimeters)) => {
+                        let cnt = cyclones.len() + perimeters.len();
+                        let mut lock = st.write();
+                        lock.cyclones = cyclones;
+                        lock.fire_perimeters = perimeters;
+                        lock.record_feed_ok("Siklon/WFIGS", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "Siklon/WFIGS",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                sleep(Duration::from_secs(600)).await;
+            }
+        });
+    }
+
+    // 28. Faz 3: Opsiyonel Yerel RTL-SDR / dump1090 / readsb (`aircraft.json`)
+    {
+        let local_url_opt = state
+            .read()
+            .config
+            .api_keys
+            .local_adsb_url
+            .clone()
+            .filter(|u| !u.trim().is_empty());
+        if let Some(local_url) = local_url_opt {
+            let st = Arc::clone(&state);
+            tokio::spawn(async move {
+                let client = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(4))
+                    .build()
+                    .unwrap_or_default();
+                loop {
+                    let t0 = Instant::now();
+                    match local_sdr_adsb::fetch_local_adsb_tracks(&client, &local_url).await {
+                        Ok(tracks) => {
+                            let cnt = tracks.len();
+                            let mut lock = st.write();
+                            lock.upsert_targets_batch(tracks);
+                            lock.record_feed_ok("Local RTL-SDR", t0.elapsed().as_millis() as u64, cnt);
+                        }
+                        Err(e) => {
+                            st.write().record_feed_err(
+                                "Local RTL-SDR",
+                                e.to_string(),
+                                t0.elapsed().as_millis() as u64,
+                            );
+                        }
+                    }
+                    sleep(Duration::from_secs(3)).await;
+                }
+            });
+        }
+    }
+
+    // 29. Gotham Terminal: OpenSanctions / OFAC SDN Yaptırım & Gölge Filo Tarayıcısı (24s Önbellekli)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(28))
+                .user_agent("ProjectSentinel-OSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            let mut cached_idx: Option<sanctions::SanctionsIndex> = None;
+            let mut ticks = 0u64;
+            loop {
+                if cached_idx.is_none() || ticks.is_multiple_of(180) {
+                    let t0 = Instant::now();
+                    match sanctions::fetch_or_load_sanctions_index(&client).await {
+                        Ok(idx) => {
+                            let cnt = idx.records.len();
+                            let mut lock = st.write();
+                            lock.sanctions_index_count = cnt;
+                            lock.record_feed_ok("OpenSanctions/OFAC", t0.elapsed().as_millis() as u64, cnt);
+                            cached_idx = Some(idx);
+                        }
+                        Err(e) => {
+                            st.write().record_feed_err(
+                                "OpenSanctions/OFAC",
+                                e.to_string(),
+                                t0.elapsed().as_millis() as u64,
+                            );
+                        }
+                    }
+                }
+
+                if let Some(ref idx) = cached_idx {
+                    let snapshot_tracks: Vec<argus_core::types::TargetTrack> = {
+                        let lock = st.read();
+                        lock.sea_targets
+                            .iter()
+                            .chain(lock.air_targets.iter())
+                            .cloned()
+                            .collect()
+                    };
+                    let mut newly_matched = Vec::new();
+                    for tr in &snapshot_tracks {
+                        if let Some(m) = idx.match_track(tr) {
+                            newly_matched.push((m, tr.geo.lat, tr.geo.lon));
+                        }
+                    }
+                    if !newly_matched.is_empty() {
+                        let mut lock = st.write();
+                        let now = chrono::Utc::now();
+                        for (m, lat, lon) in newly_matched {
+                            let is_new = !lock.sanctions_matches.contains_key(&m.target_id);
+                            let tid = m.target_id.clone();
+                            if is_new {
+                                let msg = format!(
+                                    "YAPTIRIM ESLESMESI [{}]: {} ({}) -> {} ({})",
+                                    m.program, m.target_callsign, m.target_id, m.entity_name, m.match_reason
+                                );
+                                lock.push_priority_alert(
+                                    argus_core::types::AlertItem {
+                                        timestamp: now,
+                                        domain: "YAPTIRIM".to_string(),
+                                        severity: argus_core::types::ThreatSeverity::Critical,
+                                        message: msg.clone(),
+                                        target_id: Some(tid.clone()),
+                                    },
+                                    Some((lat, lon)),
+                                );
+                                lock.active_case
+                                    .add_evidence("YAPTIRIM", Some(tid.clone()), msg);
+                            }
+                            lock.sanctions_matches.insert(tid, m);
+                        }
+                    }
+                }
+                ticks = ticks.wrapping_add(1);
+                supervisor::supervised_sleep(&st, "OpenSanctions/OFAC", Duration::from_secs(45)).await;
+            }
+        });
+    }
+
+    // 29. SENTINEL v2: SatNOGS DB Canlı Uydu Verici / Transponder Veritabanı (0-Key, 24s önbellekli)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            loop {
+                if !supervisor::feed_is_ready(&st, "SatNOGS-TX") {
+                    supervisor::supervised_sleep(&st, "SatNOGS-TX", Duration::from_secs(15)).await;
+                    continue;
+                }
+                let t0 = Instant::now();
+                let force = {
+                    let mut lock = st.write();
+                    lock.refresh_requested_feeds.remove("SatNOGS-TX")
+                };
+                match satnogs::fetch_satnogs_transmitters(force).await {
+                    Ok(map) => {
+                        let total_tx: usize = map.values().map(|v| v.len()).sum();
+                        let mut lock = st.write();
+                        lock.satnogs_transmitters = map;
+                        lock.record_feed_ok(
+                            "SatNOGS-TX",
+                            t0.elapsed().as_millis() as u64,
+                            total_tx,
+                        );
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "SatNOGS-TX",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "SatNOGS-TX", Duration::from_secs(1800)).await;
             }
         });
     }
@@ -554,11 +1157,13 @@ pub async fn dispatch_webhook_notification(url: &str, title: &str, body: &str) {
     if url.is_empty() {
         return;
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(6))
-        .user_agent("Project-Sentinel/0.1")
-        .build()
-        .unwrap_or_default();
+    let client = WEBHOOK_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(6))
+            .user_agent("Project-Sentinel/0.1")
+            .build()
+            .unwrap_or_default()
+    });
     let text = format!("**[{}]** {}", title, body);
     let payload = serde_json::json!({
         "content": text,
@@ -683,5 +1288,53 @@ mod tests {
                 eprintln!("Safecast API transient network error: {}", e);
             }
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "canli 32-kaynak saglik matrisi taramasi"]
+    async fn test_all_feeds_live_matrix() {
+        let cfg = argus_core::config::AppConfig::load_or_default();
+        let state = Arc::new(RwLock::new(AppState::new(cfg)));
+        start_ingestion_workers(Arc::clone(&state));
+        tokio::time::sleep(Duration::from_secs(14)).await;
+        let st = state.read();
+        println!("=== CANLI FEED MATRISI ({} kaynak) ===", st.feed_health.len());
+        for (k, v) in &st.feed_health {
+            println!(
+                "{:<22} | {:<8} | rec={:<6} | {:>5}ms | err={}",
+                k,
+                format!("{:?}", v.status),
+                v.record_count,
+                v.latency_ms,
+                v.last_error.as_deref().unwrap_or("-")
+            );
+        }
+        println!(
+            "COUNTS: air={} sea={} sat={} eq={} fire={} acled={} rad={} news={} cyber={} wr={} gnss={} cyc={} fper={} base={} front={} rkt={} dsn={} bln={} aprs={} nav={} nat={} metar={} mkt={} ooni={}",
+            st.air_targets.len(),
+            st.sea_targets.len(),
+            st.satellites.len(),
+            st.earthquakes.len(),
+            st.firms_fires.len(),
+            st.acled_events.len(),
+            st.radiation_measurements.len(),
+            st.news.len(),
+            st.cyber_incidents.len(),
+            st.world_radios.len(),
+            st.gnss_grid.len(),
+            st.cyclones.len(),
+            st.fire_perimeters.len(),
+            st.military_bases.len(),
+            st.frontline_zones.len(),
+            st.rocket_launches.len(),
+            st.dsn_links.len(),
+            st.strat_balloons.len(),
+            st.aprs_tracks.len(),
+            st.maritime_warnings.len(),
+            st.natural_events.len(),
+            st.metar_reports.len(),
+            st.geo_markets.len(),
+            st.censorship_events.len(),
+        );
     }
 }

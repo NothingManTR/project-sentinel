@@ -15,7 +15,7 @@ pub struct DynamicTleEntry {
 
 pub struct CelesTrakClient {
     client: reqwest::Client,
-    live_cache: RwLock<Option<(Vec<DynamicTleEntry>, Instant)>>,
+    live_cache: RwLock<Option<(Vec<DynamicTleEntry>, Instant, bool)>>,
     iss_cache: RwLock<Option<(Option<WhereTheIssResp>, Instant)>>,
 }
 
@@ -153,12 +153,18 @@ impl CelesTrakClient {
         }
     }
 
-    /// CelesTrak GP API üzerinden canlı 3 satırlı TLE verilerini çeker ve 2 saat (7200 sn) önbellekte tutar
+    /// CelesTrak GP API üzerinden canlı 3 satırlı TLE verilerini çeker ve önbellekte tutar
+    /// (canlı indirme başarılıysa 2 saat, yalnızca yerel kataloga düşüldüyse 5 dk yeniden deneme süresi)
     async fn get_live_or_catalog_tles(&self) -> Vec<DynamicTleEntry> {
         {
             let guard = self.live_cache.read();
-            if let Some((entries, ts)) = guard.as_ref() {
-                if ts.elapsed() < Duration::from_secs(7200) && !entries.is_empty() {
+            if let Some((entries, ts, is_live)) = guard.as_ref() {
+                let ttl = if *is_live {
+                    Duration::from_secs(7200)
+                } else {
+                    Duration::from_secs(300)
+                };
+                if ts.elapsed() < ttl && !entries.is_empty() {
                     return entries.clone();
                 }
             }
@@ -174,26 +180,38 @@ impl CelesTrakClient {
         for url in urls {
             if let Ok(resp) = self.client.get(url).send().await {
                 if resp.status().is_success() {
-                    if let Ok(body) = resp.text().await {
+                    if let Ok(body) = crate::read_text_limited(resp, 4 * 1024 * 1024).await {
                         let clean_lines: Vec<&str> = body
                             .lines()
                             .map(|l| l.trim())
                             .filter(|l| !l.is_empty())
                             .collect();
-                        for chunk in clean_lines.as_chunks::<3>().0 {
-                            let name = chunk[0].to_string();
-                            let l1 = chunk[1].to_string();
-                            let l2 = chunk[2].to_string();
-                            if l1.starts_with("1 ") && l2.starts_with("2 ") && l1.len() >= 10 {
-                                let norad: u32 = l1[2..7].trim().parse().unwrap_or(0);
+                        let mut i = 0;
+                        while i + 2 < clean_lines.len() {
+                            let name = clean_lines[i];
+                            let l1 = clean_lines[i + 1];
+                            let l2 = clean_lines[i + 2];
+                            if !name.starts_with("1 ")
+                                && !name.starts_with("2 ")
+                                && l1.starts_with("1 ")
+                                && l2.starts_with("2 ")
+                                && l1.len() >= 10
+                            {
+                                let norad: u32 = l1
+                                    .get(2..7)
+                                    .and_then(|s| s.trim().parse().ok())
+                                    .unwrap_or(0);
                                 if norad > 0 && !fetched.iter().any(|e: &DynamicTleEntry| e.norad_id == norad) {
                                     fetched.push(DynamicTleEntry {
                                         norad_id: norad,
-                                        name,
-                                        line1: l1,
-                                        line2: l2,
+                                        name: name.to_string(),
+                                        line1: l1.to_string(),
+                                        line2: l2.to_string(),
                                     });
                                 }
+                                i += 3;
+                            } else {
+                                i += 1;
                             }
                         }
                     }
@@ -203,6 +221,7 @@ impl CelesTrakClient {
                 break;
             }
         }
+        let got_live = !fetched.is_empty();
         fetched.truncate(28);
 
         // Eksik kalan temel uyduları yerleşik TLE kataloğundan tamamla
@@ -218,7 +237,7 @@ impl CelesTrakClient {
         }
 
         let mut guard = self.live_cache.write();
-        *guard = Some((fetched.clone(), Instant::now()));
+        *guard = Some((fetched.clone(), Instant::now(), got_live));
         fetched
     }
 
@@ -366,7 +385,7 @@ impl CelesTrakClient {
                         let next_pass_secs = if el > 0.0 {
                             0
                         } else {
-                            let mut found_secs = 0u64;
+                            let mut found_secs = 86_400u64;
                             for m in (2..=1440).step_by(2) {
                                 if let Ok(fut_pred) = constants.propagate(diff_mins + m as f64) {
                                     let fut_dt = now + chrono::Duration::minutes(m);
@@ -404,7 +423,7 @@ impl CelesTrakClient {
                             az_deg: az,
                             el_deg: el,
                             next_pass_secs,
-                            pass_duration_secs: if entry.norad_id == 47306 { 86400 } else { 580 },
+                            pass_duration_secs: if alt_km > 30_000.0 { 86400 } else { 580 },
                             ground_track,
                         });
                     }

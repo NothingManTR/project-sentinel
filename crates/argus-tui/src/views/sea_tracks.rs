@@ -60,7 +60,7 @@ pub fn render_sea_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
     let gate_bar = main_layout[1];
     let table_area = main_layout[2];
 
-    let all_vessels = state.sea_targets.iter().count();
+    let all_vessels = state.sea_targets.len();
     let warship_count = state
         .sea_targets
         .iter()
@@ -82,8 +82,6 @@ pub fn render_sea_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
                 || t.callsign.starts_with("TCSG")
         })
         .count();
-    let com_count = all_vessels.saturating_sub(warship_count + cg_count);
-    let _ = com_count;
 
     let hud_layout = Layout::default()
         .direction(Direction::Horizontal)
@@ -190,9 +188,9 @@ pub fn render_sea_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
             }
         }
 
-        let end_x = gate_bar.x + gate_bar.width;
-        if end_x >= gx + dark_w {
-            let pad = (end_x - gx - dark_w) as usize;
+        let end_x = gate_bar.x.saturating_add(gate_bar.width);
+        if end_x >= gx.saturating_add(dark_w) {
+            let pad = end_x.saturating_sub(gx).saturating_sub(dark_w) as usize;
             if pad > 0 {
                 gate_spans.push(Span::styled(" ".repeat(pad), Style::default().bg(BG_SURFACE)));
             }
@@ -273,24 +271,37 @@ pub fn render_sea_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
 
     let header = Row::new(header_cells).style(Style::default().bg(BG_SURFACE)).height(1);
 
-    if table_area.height >= 3 {
-        let header_y = table_area.y + 1;
-        state.hit_tester.register(
-            Rect { x: table_area.x + 1, y: header_y, width: 18, height: 1 },
-            HitTarget::SortColumn(21, 1),
-        );
-        state.hit_tester.register(
-            Rect { x: table_area.x + 31, y: header_y, width: 15, height: 1 },
-            HitTarget::SortColumn(21, 2),
-        );
-        state.hit_tester.register(
-            Rect { x: table_area.x + 47, y: header_y, width: 11, height: 1 },
-            HitTarget::SortColumn(21, 4),
-        );
-        state.hit_tester.register(
-            Rect { x: table_area.x + 112, y: header_y, width: 9, height: 1 },
-            HitTarget::SortColumn(21, 3),
-        );
+    let widths = [
+        Constraint::Length(18), // Gemi Adı
+        Constraint::Length(11), // MMSI
+        Constraint::Length(15), // Sınıf
+        Constraint::Length(10), // Mesafe
+        Constraint::Length(9),  // Kerteriz
+        Constraint::Length(16), // Bayrak
+        Constraint::Min(20),    // Gemi Tipi
+        Constraint::Length(9),  // Hız
+        Constraint::Length(7),  // Rota
+    ];
+
+    if table_area.height >= 3 && table_area.width > 2 {
+        let header_row = Rect {
+            x: table_area.x + 1,
+            y: table_area.y + 1,
+            width: table_area.width.saturating_sub(2),
+            height: 1,
+        };
+        let col_rects = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints(widths)
+            .spacing(1)
+            .split(header_row);
+        for (col_idx, sort_col) in [(0usize, 1usize), (2, 2), (3, 4), (7, 3)] {
+            if col_rects[col_idx].width > 0 {
+                state
+                    .hit_tester
+                    .register(col_rects[col_idx], HitTarget::SortColumn(21, sort_col));
+            }
+        }
     }
 
     let rows_height = table_area.height.saturating_sub(3) as usize;
@@ -323,8 +334,11 @@ pub fn render_sea_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
         let Some(track) = state.sea_targets.get(buf_idx) else {
             continue;
         };
-        let is_selected =
-            offset == 0 || state.selected_target_id.as_deref() == Some(track.id.as_str());
+        let is_selected = if state.selected_target_id.is_some() {
+            state.selected_target_id.as_deref() == Some(track.id.as_str())
+        } else {
+            offset == 0
+        };
         let is_followed = state.follow_target_id.as_deref() == Some(track.id.as_str());
 
         let is_warship = track.is_military
@@ -367,7 +381,7 @@ pub fn render_sea_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
 
         let name_display = if is_followed {
             format!("* {}", track.callsign)
-        } else if offset == 0 {
+        } else if is_selected {
             format!("> {}", track.callsign)
         } else {
             format!("  {}", track.callsign)
@@ -414,18 +428,6 @@ pub fn render_sea_tracks_view(frame: &mut Frame, area: Rect, state: &mut AppStat
         };
         state.hit_tester.register(row_area, HitTarget::TableRow(21, orig_idx));
     }
-
-    let widths = [
-        Constraint::Length(18), // Gemi Adı
-        Constraint::Length(11), // MMSI
-        Constraint::Length(15), // Sınıf
-        Constraint::Length(10), // Mesafe
-        Constraint::Length(9),  // Kerteriz
-        Constraint::Length(16), // Bayrak
-        Constraint::Min(20),    // Gemi Tipi
-        Constraint::Length(9),  // Hız
-        Constraint::Length(7),  // Rota
-    ];
 
     let table = Table::new(rows, widths).header(header).block(
         Block::default()

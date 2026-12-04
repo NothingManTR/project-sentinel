@@ -329,11 +329,14 @@ impl OpenSkyClient {
         }));
 
         let (adsb_results, fr24_results) = tokio::join!(adsb_fut, fr24_fut);
+        let mut any_ok = false;
 
         for json in adsb_results.into_iter().flatten() {
+            any_ok = true;
             Self::parse_adsbfi_json(&json, &mut tracks, &mut seen_ids);
         }
         for json in fr24_results.into_iter().flatten() {
+            any_ok = true;
             Self::parse_fr24_json(&json, &mut tracks, &mut seen_ids);
         }
 
@@ -347,6 +350,7 @@ impl OpenSkyClient {
         };
 
         if need_refresh {
+            let mut updated_ok = false;
             if let Ok(resp) = self
                 .client
                 .get("https://opensky-network.org/api/states/all")
@@ -355,15 +359,22 @@ impl OpenSkyClient {
             {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        any_ok = true;
                         let mut global_list = Vec::with_capacity(8000);
                         let mut global_seen = HashSet::with_capacity(8000);
                         Self::parse_opensky_json(&json, &mut global_list, &mut global_seen);
                         if !global_list.is_empty() {
                             let mut cache = self.global_cache.lock().await;
                             *cache = (Some(Instant::now()), global_list);
+                            updated_ok = true;
                         }
                     }
                 }
+            }
+            if !updated_ok {
+                // Hız sınırı (429) veya ağ hatasında 90 sn soğuma süresi uygula, önceki önbelleği koru
+                let mut cache = self.global_cache.lock().await;
+                cache.0 = Some(Instant::now());
             }
         }
 
@@ -377,6 +388,10 @@ impl OpenSkyClient {
                     tracks.push(cloned);
                 }
             }
+        }
+
+        if !any_ok && tracks.is_empty() {
+            anyhow::bail!("Tum ADS-B kaynaklari yanitsiz");
         }
 
         Ok(tracks)
@@ -409,13 +424,21 @@ impl OpenSkyClient {
             } else {
                 raw_icao.to_lowercase()
             };
-            if icao.is_empty() || !seen_ids.insert(icao.clone()) {
+            if icao.is_empty() {
                 continue;
             }
 
             let Some(lat) = arr.get(1).and_then(|v| v.as_f64()) else { continue };
             let Some(lon) = arr.get(2).and_then(|v| v.as_f64()) else { continue };
-            if (lat == 0.0 && lon == 0.0) || lat.abs() > 89.0 || lon.abs() > 180.0 {
+            if (lat == 0.0 && lon == 0.0)
+                || !lat.is_finite()
+                || !lon.is_finite()
+                || lat.abs() > 89.0
+                || lon.abs() > 180.0
+            {
+                continue;
+            }
+            if !seen_ids.insert(icao.clone()) {
                 continue;
             }
 
@@ -518,19 +541,28 @@ impl OpenSkyClient {
         if let Some(aircraft) = list {
             for item in aircraft.iter().take(4000) {
                 let icao = item["hex"].as_str().unwrap_or("").trim().to_lowercase();
-                if icao.is_empty() || !seen_ids.insert(icao.clone()) {
+                if icao.is_empty() {
                     continue;
                 }
 
-                let flight = item["flight"].as_str().unwrap_or("").trim().to_string();
-                let callsign = if flight.is_empty() { icao.clone() } else { flight };
                 let lat = item["lat"].as_f64();
                 let lon = item["lon"].as_f64();
 
                 if let (Some(lat), Some(lon)) = (lat, lon) {
-                    if lat == 0.0 && lon == 0.0 {
+                    if (lat == 0.0 && lon == 0.0)
+                        || !lat.is_finite()
+                        || !lon.is_finite()
+                        || lat.abs() > 89.0
+                        || lon.abs() > 180.0
+                    {
                         continue;
                     }
+                    if !seen_ids.insert(icao.clone()) {
+                        continue;
+                    }
+
+                    let flight = item["flight"].as_str().unwrap_or("").trim().to_string();
+                    let callsign = if flight.is_empty() { icao.clone() } else { flight };
 
                     let alt_baro = item["alt_baro"].as_f64();
                     let alt_geom = item["alt_geom"].as_f64();
@@ -632,6 +664,9 @@ impl OpenSkyClient {
                     1.2,
                     format!("GPS-JAM (NIC<5: {})", t.callsign),
                 ));
+                if zones.len() >= 40 {
+                    break;
+                }
             }
         }
         zones
@@ -651,7 +686,7 @@ impl OpenSkyClient {
                         .unwrap_or("")
                         .trim()
                         .to_lowercase();
-                    if icao.is_empty() || !seen_ids.insert(icao.clone()) {
+                    if icao.is_empty() {
                         continue;
                     }
                     let callsign = arr
@@ -677,7 +712,16 @@ impl OpenSkyClient {
                     let squawk = arr.get(14).and_then(|v| v.as_str()).map(|s| s.to_string());
 
                     if let (Some(lat), Some(lon)) = (lat, lon) {
-                        if !on_ground && lat != 0.0 && lon != 0.0 && lat.abs() <= 89.0 && lon.abs() <= 180.0 {
+                        if !on_ground
+                            && !(lat == 0.0 && lon == 0.0)
+                            && lat.is_finite()
+                            && lon.is_finite()
+                            && lat.abs() <= 89.0
+                            && lon.abs() <= 180.0
+                        {
+                            if !seen_ids.insert(icao.clone()) {
+                                continue;
+                            }
                             let speed_kts = vel_ms.map(|v| v * 1.94384);
                             let alt_ft = alt_m.map(|m| (m * 3.28084).round());
                             let vertical_rate_fpm = vert_ms.map(|v| v * 196.85);
@@ -797,5 +841,20 @@ mod tests {
         assert!(tracks[0].info.contains(" [ALT-SPOOF]"));
         assert!(!tracks[1].info.contains("[LOW-FAST]"));
         assert!(!tracks[1].info.contains("[ALT-SPOOF]"));
+
+        // Pozisyonsuz Mode-S kaydı `seen_ids`'i zehirleyip sonraki geçerli kaydı düşürmemeli
+        let no_pos = serde_json::json!({
+            "ac": [{"hex": "ae9999", "flight": "FORTE11"}]
+        });
+        let with_pos = serde_json::json!({
+            "ac": [{"hex": "ae9999", "flight": "FORTE11", "lat": 42.5, "lon": 33.2, "alt_baro": 52000.0}]
+        });
+        let mut tracks2 = Vec::new();
+        let mut seen2 = HashSet::new();
+        OpenSkyClient::parse_adsbfi_json(&no_pos, &mut tracks2, &mut seen2);
+        assert!(tracks2.is_empty());
+        OpenSkyClient::parse_adsbfi_json(&with_pos, &mut tracks2, &mut seen2);
+        assert_eq!(tracks2.len(), 1);
+        assert_eq!(tracks2[0].callsign, "FORTE11");
     }
 }

@@ -64,6 +64,9 @@ impl SignalActivityDetector {
 
     /// Yeni frame süresi ve ölçülen spektral SNR ile aktivite durumunu günceller
     pub fn update(&mut self, snr_db: f32, dt_ms: f32) -> bool {
+        if !snr_db.is_finite() || !dt_ms.is_finite() || dt_ms < 0.0 {
+            return self.is_active;
+        }
         if snr_db >= self.trigger_snr_db {
             self.accum_active_ms += dt_ms;
             if self.accum_active_ms >= self.sustain_ms {
@@ -141,6 +144,9 @@ impl CwDecoder {
     }
 
     fn goertzel_mag(block: &[f32], target_hz: f32, sample_rate: f32) -> f32 {
+        if block.is_empty() || sample_rate <= 0.0 {
+            return 0.0;
+        }
         let n = block.len() as f32;
         let omega = TAU * target_hz / sample_rate;
         let coeff = 2.0 * omega.cos();

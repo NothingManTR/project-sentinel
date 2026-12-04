@@ -38,11 +38,15 @@ pub fn render_masint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
         .split(split[1]);
 
+    use argus_core::i18n::t;
     let map_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(BORDER_ACTIVE))
-        .title(" [ JEOFIZIK, CBRN & HAVA SAHASI MINI-HARITASI ] ")
+        .title(t(
+            " [ JEOFIZIK, CBRN & HAVA SAHASI MINI-HARITASI ] ",
+            " [ SEISMIC, CBRN & AIRSPACE MINI-MAP ] ",
+        ))
         .style(Style::default().bg(BG_PRIMARY));
     let map_inner = map_block.inner(right_chunks[0]);
     frame.render_widget(map_block, right_chunks[0]);
@@ -116,11 +120,12 @@ fn render_masint_header_bar(frame: &mut Frame, area: Rect, state: &mut AppState)
         0
     };
 
+    let prefix_lbl = "KATMAN: ";
     let mut tab_spans = vec![Span::styled(
-        "KATMAN: ",
+        prefix_lbl,
         Style::default().fg(FG_MUTED).add_modifier(Modifier::BOLD),
     )];
-    let mut tx = area.x + 1 + 8;
+    let mut tx = area.x + 1 + prefix_lbl.chars().count() as u16;
     let max_x = area.x + area.width.saturating_sub(1);
 
     for (tid, lbl) in &tabs {
@@ -152,21 +157,36 @@ fn render_masint_header_bar(frame: &mut Frame, area: Rect, state: &mut AppState)
         Style::default().fg(sw_col),
     ));
 
+    let mut top_spans = vec![
+        Span::styled(
+            "NOAA SWPC: ",
+            Style::default()
+                .fg(TELETEXT_YELLOW)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            sw_text,
+            Style::default()
+                .fg(TELETEXT_CYAN)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if !state.natural_events.is_empty() {
+        let red_cnt = state
+            .natural_events
+            .iter()
+            .filter(|e| e.alert_level == "RED")
+            .count();
+        top_spans.push(Span::styled(" │ ", Style::default().fg(BORDER_DIM)));
+        top_spans.push(Span::styled(
+            format!("GDACS/EONET: {} ({} KRM)", state.natural_events.len(), red_cnt),
+            Style::default()
+                .fg(if red_cnt > 0 { TELETEXT_RED } else { TELETEXT_YELLOW })
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     let sw_p = Paragraph::new(vec![
-        Line::from(vec![
-            Span::styled(
-                "NOAA SWPC: ",
-                Style::default()
-                    .fg(TELETEXT_YELLOW)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                sw_text,
-                Style::default()
-                    .fg(TELETEXT_CYAN)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        Line::from(top_spans),
         Line::from(tab_spans),
     ])
     .block(
@@ -197,6 +217,7 @@ fn render_firms_table(frame: &mut Frame, table_area: Rect, state: &mut AppState)
         .collect();
     let f_total = matched.len();
     let scroll = state.geo_scroll.min(f_total.saturating_sub(1));
+    state.geo_scroll = scroll;
     let header = masint_table_header(&[
         "UYDU",
         "KOORDINAT",
@@ -281,6 +302,7 @@ fn render_radiation_table(frame: &mut Frame, table_area: Rect, state: &mut AppSt
         .collect();
     let r_total = matched.len();
     let scroll = state.radiation_scroll.min(r_total.saturating_sub(1));
+    state.radiation_scroll = scroll;
     let header = masint_table_header(&[
         "SENSOR ID",
         "DOZ HIZI",
@@ -378,6 +400,7 @@ fn render_airspace_table(frame: &mut Frame, table_area: Rect, state: &mut AppSta
         .collect();
     let n_total = matched.len();
     let scroll = state.geo_scroll.min(n_total.saturating_sub(1));
+    state.geo_scroll = scroll;
     let header = masint_table_header(&["TUR", "FIR / BOLGE", "TEHLIKE", "UST IRTIFA", "OZET"]);
 
     let mut rows = Vec::new();
@@ -460,6 +483,7 @@ fn render_earthquakes_table(frame: &mut Frame, table_area: Rect, state: &mut App
         .collect();
     let q_total = matched.len();
     let scroll = state.geo_scroll.min(q_total.saturating_sub(1));
+    state.geo_scroll = scroll;
     let header = masint_table_header(&[
         "KAYNAK",
         "BUYUKLUK",
@@ -540,7 +564,7 @@ fn render_earthquakes_table(frame: &mut Frame, table_area: Rect, state: &mut App
 pub fn render_anomaly_alerts_table(frame: &mut Frame, table_area: Rect, state: &mut AppState) {
     let avail_h = table_area.height.saturating_sub(3) as usize;
     let q_lower = state.search_query.trim().to_lowercase();
-    let alerts_rev: Vec<(usize, argus_core::types::AlertItem)> = state
+    let alerts_rev: Vec<usize> = state
         .alerts
         .iter()
         .enumerate()
@@ -550,10 +574,10 @@ pub fn render_anomaly_alerts_table(frame: &mut Frame, table_area: Rect, state: &
                 || a.message.to_lowercase().contains(&q_lower)
                 || a.target_id.as_deref().unwrap_or("").to_lowercase().contains(&q_lower)
         })
-        .map(|(i, a)| (i, a.clone()))
+        .map(|(i, _)| i)
         .rev()
         .collect();
-    let fusion_matched: Vec<(usize, argus_core::types::FusionCluster)> = state
+    let fusion_matched: Vec<usize> = state
         .fusion_clusters
         .iter()
         .enumerate()
@@ -562,12 +586,13 @@ pub fn render_anomaly_alerts_table(frame: &mut Frame, table_area: Rect, state: &
                 || fc.summary.to_lowercase().contains(&q_lower)
                 || fc.domains.iter().any(|d| d.to_lowercase().contains(&q_lower))
         })
-        .map(|(i, fc)| (i, fc.clone()))
+        .map(|(i, _)| i)
         .collect();
     let a_len = alerts_rev.len();
     let f_len = fusion_matched.len();
     let total = a_len + f_len;
     let scroll = state.alert_scroll.min(total.saturating_sub(1));
+    state.alert_scroll = scroll;
 
     let header = masint_table_header(&[
         "ZAMAN",
@@ -578,14 +603,18 @@ pub fn render_anomaly_alerts_table(frame: &mut Frame, table_area: Rect, state: &
     ]);
 
     let mut rows = Vec::new();
+    let mut pending_hits: Vec<(u16, HitTarget)> = Vec::with_capacity(avail_h);
     for offset in 0..avail_h {
         let actual_idx = scroll + offset;
         if actual_idx >= total {
             break;
         }
         if actual_idx < a_len {
-            let (orig_idx, a) = &alerts_rev[actual_idx];
-            let is_sel = (state.selected_domain == 56 && state.selected_row == *orig_idx)
+            let orig_idx = alerts_rev[actual_idx];
+            let Some(a) = state.alerts.get(orig_idx) else {
+                continue;
+            };
+            let is_sel = (state.selected_domain == 56 && state.selected_row == orig_idx)
                 || (state.selected_domain != 56 && state.selected_domain != 55 && offset == 0);
             let (sev_col, is_bold) = match a.severity {
                 argus_core::types::ThreatSeverity::Emergency
@@ -611,18 +640,12 @@ pub fn render_anomaly_alerts_table(frame: &mut Frame, table_area: Rect, state: &
                 ])
                 .style(row_st),
             );
-            state.hit_tester.register(
-                Rect {
-                    x: table_area.x + 1,
-                    y: table_area.y + 2 + offset as u16,
-                    width: table_area.width.saturating_sub(2),
-                    height: 1,
-                },
-                HitTarget::AlertItem(*orig_idx),
-            );
+            pending_hits.push((table_area.y + 2 + offset as u16, HitTarget::AlertItem(orig_idx)));
         } else {
-            let (fc_idx, fc) = &fusion_matched[actual_idx - a_len];
-            let fc_idx = *fc_idx;
+            let fc_idx = fusion_matched[actual_idx - a_len];
+            let Some(fc) = state.fusion_clusters.get(fc_idx) else {
+                continue;
+            };
             let is_sel = state.selected_domain == 55 && state.selected_row == fc_idx;
             let row_st = masint_row_style(is_sel, offset, TELETEXT_CYAN, true);
             let time_cell = if is_sel {
@@ -640,16 +663,19 @@ pub fn render_anomaly_alerts_table(frame: &mut Frame, table_area: Rect, state: &
                 ])
                 .style(row_st),
             );
-            state.hit_tester.register(
-                Rect {
-                    x: table_area.x + 1,
-                    y: table_area.y + 2 + offset as u16,
-                    width: table_area.width.saturating_sub(2),
-                    height: 1,
-                },
-                HitTarget::FusionAlert(fc_idx),
-            );
+            pending_hits.push((table_area.y + 2 + offset as u16, HitTarget::FusionAlert(fc_idx)));
         }
+    }
+    for (ry, target) in pending_hits {
+        state.hit_tester.register(
+            Rect {
+                x: table_area.x + 1,
+                y: ry,
+                width: table_area.width.saturating_sub(2),
+                height: 1,
+            },
+            target,
+        );
     }
 
     let tbl = Table::new(

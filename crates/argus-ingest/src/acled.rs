@@ -6,11 +6,9 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 #[derive(Deserialize, Debug)]
-#[allow(dead_code)]
 struct OAuthTokenResponse {
     access_token: Option<String>,
     expires_in: Option<u64>,
-    refresh_token: Option<String>,
 }
 
 pub struct AcledClient {
@@ -28,11 +26,28 @@ pub struct AcledClient {
 
 impl AcledClient {
     pub fn new(email: Option<String>, password: Option<String>) -> Self {
+        Self::with_urls(email, password, None, None)
+    }
+
+    pub fn with_urls(
+        email: Option<String>,
+        password: Option<String>,
+        token_url: Option<String>,
+        api_url: Option<String>,
+    ) -> Self {
+        let token_url = token_url
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "https://acleddata.com/oauth/token".to_string());
+        let api_url = api_url
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "https://acleddata.com/api/acled/read".to_string());
         Self {
             email,
             password,
-            token_url: "https://acleddata.com/oauth/token".to_string(),
-            api_url: "https://acleddata.com/api/acled/read".to_string(),
+            token_url,
+            api_url,
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(14))
                 .user_agent("Project-Sentinel/0.1 (+https://github.com/NothingManTR/project-sentinel)")
@@ -118,12 +133,27 @@ impl AcledClient {
                                     actor2: item["actor2"].as_str().map(|s| s.to_string()),
                                     location: item["location"].as_str().unwrap_or("").to_string(),
                                     country: item["country"].as_str().unwrap_or("").to_string(),
-                                    lat: item["latitude"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0.0),
-                                    lon: item["longitude"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0.0),
-                                    fatalities: item["fatalities"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
+                                    lat: item["latitude"]
+                                        .as_f64()
+                                        .or_else(|| item["latitude"].as_str().and_then(|s| s.parse().ok()))
+                                        .unwrap_or(0.0),
+                                    lon: item["longitude"]
+                                        .as_f64()
+                                        .or_else(|| item["longitude"].as_str().and_then(|s| s.parse().ok()))
+                                        .unwrap_or(0.0),
+                                    fatalities: item["fatalities"]
+                                        .as_u64()
+                                        .map(|v| v as u32)
+                                        .or_else(|| item["fatalities"].as_str().and_then(|s| s.parse().ok()))
+                                        .unwrap_or(0),
                                     notes: item["notes"].as_str().unwrap_or("").to_string(),
                                 };
-                                if event.lat != 0.0 && event.lon != 0.0 {
+                                if !(event.lat == 0.0 && event.lon == 0.0)
+                                    && event.lat.is_finite()
+                                    && event.lon.is_finite()
+                                    && event.lat.abs() <= 90.0
+                                    && event.lon.abs() <= 180.0
+                                {
                                     events.push(event);
                                 }
                             }
@@ -147,13 +177,15 @@ impl AcledClient {
     pub async fn fetch_gdelt_live_conflicts_with_metrics(
         &self,
     ) -> anyhow::Result<(Vec<AcledEvent>, Vec<EscalationMetric>)> {
-        let lu_text = self
+        let lu_resp = self
             .client
             .get("http://data.gdeltproject.org/gdeltv2/lastupdate.txt")
             .send()
-            .await?
-            .text()
             .await?;
+        if !lu_resp.status().is_success() {
+            anyhow::bail!("GDELT lastupdate HTTP {}", lu_resp.status());
+        }
+        let lu_text = crate::read_text_limited(lu_resp, 64 * 1024).await?;
 
         let export_url = lu_text
             .lines()
@@ -173,7 +205,11 @@ impl AcledClient {
             }
         }
 
-        let zip_bytes = self.client.get(&export_url).send().await?.bytes().await?;
+        let zip_resp = self.client.get(&export_url).send().await?;
+        if !zip_resp.status().is_success() {
+            anyhow::bail!("GDELT export ZIP HTTP {}", zip_resp.status());
+        }
+        let zip_bytes = crate::read_bytes_limited(zip_resp, 24 * 1024 * 1024).await?;
         let csv_bytes = extract_first_zip_entry(&zip_bytes)?;
         let csv_text = String::from_utf8_lossy(&csv_bytes);
         let (events, mut metrics) = parse_gdelt_with_metrics(&csv_text);
@@ -184,8 +220,8 @@ impl AcledClient {
                 for m in &mut metrics {
                     if let Some(&old) = prev.get(&m.country_code) {
                         if old > 0 {
-                            m.delta_pct = (((m.event_count as i32) - (old as i32)) * 100)
-                                / (old as i32);
+                            let delta = (((m.event_count as i64) - (old as i64)) * 100) / (old as i64);
+                            m.delta_pct = delta.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
                         }
                     }
                 }
@@ -224,22 +260,20 @@ pub fn extract_first_zip_entry(zip_bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
 
     match method {
         0 => {
-            let end = if comp_size > 0 && data_start + comp_size <= zip_bytes.len() {
-                data_start + comp_size
-            } else {
-                zip_bytes.len()
+            let end = match data_start.checked_add(comp_size) {
+                Some(e) if comp_size > 0 && e <= zip_bytes.len() => e,
+                _ => zip_bytes.len(),
             };
             Ok(zip_bytes[data_start..end].to_vec())
         }
         8 => {
-            let slice = if comp_size > 0 && data_start + comp_size <= zip_bytes.len() {
-                &zip_bytes[data_start..data_start + comp_size]
-            } else {
-                &zip_bytes[data_start..]
+            let slice = match data_start.checked_add(comp_size) {
+                Some(e) if comp_size > 0 && e <= zip_bytes.len() => &zip_bytes[data_start..e],
+                _ => &zip_bytes[data_start..],
             };
-            let mut decoder = DeflateDecoder::new(slice);
+            let decoder = DeflateDecoder::new(slice);
             let mut out = Vec::with_capacity(512 * 1024);
-            decoder.read_to_end(&mut out)?;
+            decoder.take(64 * 1024 * 1024).read_to_end(&mut out)?;
             Ok(out)
         }
         other => anyhow::bail!("Desteklenmeyen ZIP sikistirma metodu: {}", other),
@@ -384,7 +418,12 @@ pub fn parse_gdelt_with_metrics(raw_csv: &str) -> (Vec<AcledEvent>, Vec<Escalati
         let (Ok(lat), Ok(lon)) = (cols[56].trim().parse::<f64>(), cols[57].trim().parse::<f64>()) else {
             continue;
         };
-        if lat == 0.0 && lon == 0.0 {
+        if (lat == 0.0 && lon == 0.0)
+            || !lat.is_finite()
+            || !lon.is_finite()
+            || lat.abs() > 90.0
+            || lon.abs() > 180.0
+        {
             continue;
         }
 
@@ -428,7 +467,7 @@ pub fn parse_gdelt_with_metrics(raw_csv: &str) -> (Vec<AcledEvent>, Vec<Escalati
         }
 
         let raw_date = cols[1].trim();
-        let event_date = if raw_date.len() == 8 {
+        let event_date = if raw_date.len() == 8 && raw_date.is_ascii() {
             format!("{}-{}-{}", &raw_date[0..4], &raw_date[4..6], &raw_date[6..8])
         } else {
             raw_date.to_string()
@@ -569,6 +608,13 @@ mod tests {
         assert_eq!(events[0].event_id, "GDELT-123456");
         assert_eq!(events[0].event_type, "HAVA SALDIRISI");
         assert_eq!(events[0].country, "SY");
+
+        // Multi-byte UTF-8 date with byte len == 8 must not panic
+        mil_cols[1] = "ğüşı"; // 8 UTF-8 bytes
+        let utf8_sample = mil_cols.join("\t");
+        let utf8_events = parse_gdelt_export_csv(&utf8_sample);
+        assert_eq!(utf8_events.len(), 1);
+        assert_eq!(utf8_events[0].event_date, "ğüşı");
     }
 
     #[test]

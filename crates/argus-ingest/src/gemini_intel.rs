@@ -1,7 +1,20 @@
 use argus_core::geo::haversine_km;
 use argus_core::state::AppState;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::Duration;
+
+static GEMINI_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static OLLAMA_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn jam_radius_km(lat: f64, radius: f64) -> f64 {
+    (if radius <= 5.0 {
+        radius * 111.0 * lat.to_radians().cos().abs().max(0.35)
+    } else {
+        radius
+    })
+    .clamp(35.0, 320.0)
+}
 
 const DEFAULT_GEMINI_MODEL: &str = "gemini-3.8-flash";
 const FALLBACK_GEMINI_MODELS: &[&str] = &[
@@ -304,7 +317,9 @@ pub fn build_tactical_prompt(state: &AppState) -> String {
         .gps_jamming_zones
         .iter()
         .take(15)
-        .map(|(lat, lon, r, lbl)| format!("{} ({:.2},{:.2} r={:.0}km)", lbl, lat, lon, r))
+        .map(|(lat, lon, r, lbl)| {
+            format!("{} ({:.2},{:.2} r={:.0}km)", lbl, lat, lon, jam_radius_km(*lat, *r))
+        })
         .collect();
     let anom_list: Vec<String> = state
         .track_anomalies
@@ -581,10 +596,13 @@ pub fn build_tactical_prompt(state: &AppState) -> String {
     format!(
         "Sen Project Sentinel (ARGUS C4ISR) kidemli jeopolitik, savunma ve stratejik istihbarat bas analistisin (`Senior Strategic Intelligence Analyst`).\n\
         Gorevin YALNIZCA anlik sensor sayilarini listelemek degil; asagida sistemdeki TUM aktif sensor ve istihbarat disiplinlerinden gelen CANLI telemetriyi, GENEL JEOPOLITIK BAGLAM, askeri doktrin, kritik deniz/hava gecitleri (Bogazlar, Kizildeniz, Hurmuz, Tayvan, Baltik, Karadeniz, Levant) ve tarihsel tirmanma kaliplariyla BIRLESTIREREK gelecege yonelik olasi savas/silahli catisma riski tasiyan noktalari (`Flashpoints`) ayrintili, somut ve ongoru odakli sekilde analiz etmektir.\n\n\
-        ANALITIK ILKELER:\n\
+        ANALITIK ILKELER (ICD 203 & NATO STANAG 2511):\n\
         - 'Gozlemlenen Sensor Verisi' ile 'Stratejik Ongoru / Senaryo' ifadelerini acikca ayirt et; sensor sayilarinda ve cagri adlarinda kesinlikle veri uydurma.\n\
+        - Her stratejik yargi icin ICD 203 WEP olasilik terimlerini (NEREDEYSE KESIN %95-99, COK OLASI %80-95, OLASI %55-80, ESIT OLASILIK, DUSUK OLASILIK) ve kaynak guvenilirlik duzeyini (A1-F6) acikca belirt.\n\
+        - En kritik 2 flashpoint icin en az 2 alternatif/celisen hipotez (ACH mantigi) ve hangi gozlemin hangi hipotezi curutecegini yaz.\n\
         - Komutan gibi kisa emir cumleleri yerine bir istihbarat analisti gibi neden-sonuc, kuvvet konuslanmasi, lojistik/tanker/ISR isareti ve erken uyari gostergeleri uzerinden derinlemesine yorum yap.\n\
-        - Verisi 'Yok' veya 0 olan alanlari yalnizca tek satirda not et, asil agirligi aktif verilere ve yuksek riskli bolgelere ver.\n\n\
+        - Verisi 'Yok' veya 0 olan alanlari yalnizca tek satirda not et, asil agirligi aktif verilere ve yuksek riskli bolgelere ver.\n\
+        - OUTPUT LANGUAGE DIRECTIVE: {}\n\n\
         ISTENEN RAPOR YAPISI (TURKCE):\n\
         1. STRATEJIK DURUM OZETI & DEFCON COZUMLEMESI (Kuresel/bolgesel DEFCON seviyelerinin mevcut askeri, siber ve OSINT gundemiyle stratejik baglantisi)\n\
         2. OLASI SAVAS / CATISMA RISK NOKTALARI (`KEY FLASHPOINTS` — En az 5 somut nokta)\n\
@@ -639,6 +657,11 @@ pub fn build_tactical_prompt(state: &AppState) -> String {
         ACLED Catisma Olaylari ({}): {}\n\
         EVI Tirmanma Indeksi (GDELT) ({}): {}\n\
         OSINT Haber Akisi ({}): {}",
+        if argus_core::is_en() {
+            "Write the ENTIRE intelligence report strictly in professional English (ICD 203 standard)."
+        } else {
+            "Raporun TAMAMINI profesyonel Turkce olarak yaz (ICD 203 standardinda)."
+        },
         now_utc,
         state.config.station.callsign,
         state.config.station.name,
@@ -846,7 +869,9 @@ pub fn build_mode_prompt(state: &AppState, mode: usize, custom_question: &str) -
                 .gps_jamming_zones
                 .iter()
                 .take(12)
-                .map(|(lat, lon, r, lbl)| format!("{} ({:.2},{:.2} r={:.2})", lbl, lat, lon, r))
+                .map(|(lat, lon, r, lbl)| {
+                    format!("{} ({:.2},{:.2} r={:.0}km)", lbl, lat, lon, jam_radius_km(*lat, *r))
+                })
                 .collect();
             let dark_summary: Vec<String> = state
                 .dark_ships
@@ -1034,7 +1059,11 @@ pub fn build_followup_prompt(
         hist_buf.push_str(&format!("[{}]:\n{}\n\n", role, clipped));
     }
     let live_brief = build_tactical_prompt(state);
-    let live_clipped: String = live_brief.chars().take(5000).collect();
+    let telemetry_only = live_brief
+        .find("=== 1. KOMUTA")
+        .map(|idx| &live_brief[idx..])
+        .unwrap_or(&live_brief);
+    let live_clipped: String = telemetry_only.chars().take(5000).collect();
     format!(
         "[COK-TURLU AI ISTIHBARAT ANALISTI — TAKIP SORGUSU]\n\
         Asagidaki onceki brifing/sohbet gecmisi ve guncel canli telemetri baglamina dayanarak analistin yeni takip sorusunu Turkce, kisa-oz, kanita dayali ve teknik olarak yanitla.\n\n\
@@ -1117,12 +1146,15 @@ pub async fn generate_ai_sitrep(
         }
     }
 
-    let client = reqwest::Client::builder()
-        .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
-        .http1_only()
-        .connect_timeout(Duration::from_secs(6))
-        .user_agent("Project-Sentinel/0.1")
-        .build()?;
+    let client = GEMINI_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+            .http1_only()
+            .connect_timeout(Duration::from_secs(6))
+            .user_agent("Project-Sentinel/0.1")
+            .build()
+            .unwrap_or_default()
+    });
 
     let mut last_err = String::new();
     for (idx, model) in candidates.iter().enumerate() {
@@ -1131,8 +1163,7 @@ pub async fn generate_ai_sitrep(
             "input": prompt,
         });
         let req_timeout = match idx {
-            0 if candidates.len() > 1 => Duration::from_secs(8),
-            1 => Duration::from_secs(22),
+            0 => Duration::from_secs(28),
             _ => Duration::from_secs(35),
         };
 
@@ -1169,7 +1200,8 @@ pub async fn generate_ai_sitrep(
         }
 
         let code = status.as_u16();
-        last_err = format!("HTTP {} ({}): {}", status, model, &body[..body.len().min(220)]);
+        let body_preview: String = body.chars().take(220).collect();
+        last_err = format!("HTTP {} ({}): {}", status, model, body_preview);
         if code == 503 || code == 429 || code == 404 {
             continue;
         }
@@ -1177,6 +1209,42 @@ pub async fn generate_ai_sitrep(
     }
 
     anyhow::bail!("{}", last_err)
+}
+
+/// W-6: Yerel Ollama LLM sunucusu üzerinden çevrimdışı / kotasız SITREP üretimi
+/// Varsayılan URL: `http://127.0.0.1:11434`, Varsayılan Model: `llama3.2`
+pub async fn generate_ollama_sitrep(
+    ollama_url: &str,
+    model: &str,
+    prompt: &str,
+) -> anyhow::Result<String> {
+    let base = ollama_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        anyhow::bail!("Ollama URL tanimlanmamis");
+    }
+    let endpoint = format!("{}/api/generate", base);
+    let client = OLLAMA_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(90))
+            .build()
+            .unwrap_or_default()
+    });
+    let payload = serde_json::json!({
+        "model": model,
+        "prompt": prompt,
+        "stream": false
+    });
+    let resp = client.post(&endpoint).json(&payload).send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("Ollama HTTP {}", resp.status());
+    }
+    let json: serde_json::Value = resp.json().await?;
+    let text = json["response"].as_str().unwrap_or("").trim();
+    if text.is_empty() {
+        anyhow::bail!("Ollama bos yanit dondu");
+    }
+    Ok(format!("[Yerel Ollama: {}]\n{}", model, text))
 }
 
 #[cfg(test)]

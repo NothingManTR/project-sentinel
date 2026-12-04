@@ -32,11 +32,15 @@ pub fn render_satint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
         .split(main_chunks[0]);
 
+    use argus_core::i18n::t;
     let radar_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(BORDER_ACTIVE))
-        .title(" [ POLAR RADAR SKOBU (AZ/EL - SGP4) ] ")
+        .title(t(
+            " [ POLAR RADAR SKOBU (AZ/EL - SGP4) ] ",
+            " [ POLAR RADAR SCOPE (AZ/EL - SGP4) ] ",
+        ))
         .style(Style::default().bg(BG_PRIMARY).fg(TELETEXT_CYAN));
 
     let radar_canvas = Canvas::default()
@@ -53,7 +57,7 @@ pub fn render_satint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
 
             for (idx, sat) in state.satellites.iter().enumerate() {
                 let az_rad = (sat.az_deg - 90.0).to_radians();
-                let r = 90.0 - sat.el_deg.max(0.0);
+                let r = 90.0 - sat.el_deg.clamp(0.0, 90.0);
                 let x = r * az_rad.cos();
                 let y = -r * az_rad.sin();
 
@@ -88,13 +92,20 @@ pub fn render_satint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
     frame.render_widget(sat_map_block, left_chunks[1]);
     render_p100_map(frame, sat_map_inner, state);
 
-    // Sag: Uydu Tablosu + Secili Uydu Telemetri & Kesif Penceresi Ozeti
+    // Sag: Uydu Tablosu + Secili Uydu Telemetri, Kesif, Roket Firlatma (S-4a) & NASA DSN (S-4b)
     let right_chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(10), Constraint::Length(9)])
+        .constraints([Constraint::Min(10), Constraint::Length(13)])
         .split(main_chunks[1]);
 
-    let header_cells = ["UYDU", "NORAD", "IRTIFA", "HIZ", "AZ / EL", "GECIS"]
+    let header_cells = [
+        t("UYDU", "SATELLITE"),
+        "NORAD",
+        t("IRTIFA", "ALT"),
+        t("HIZ", "VEL"),
+        "AZ / EL",
+        t("GECIS", "PASS"),
+    ]
         .into_iter()
         .map(|h| Cell::from(h).style(Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD)));
     let header = Row::new(header_cells).height(1).style(Style::default().bg(BG_SURFACE));
@@ -125,7 +136,7 @@ pub fn render_satint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
             continue;
         };
         let is_sel = (state.selected_domain == 3 && state.selected_row == idx)
-            || (state.selected_domain != 3 && start_idx == idx);
+            || (state.selected_domain != 3 && row_offset == 0);
         let is_visible = sat.el_deg > 0.0;
         let zebra_bg = if row_offset % 2 == 0 {
             BG_PANEL
@@ -204,10 +215,14 @@ pub fn render_satint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         frame.render_stateful_widget(sb, right_chunks[0], &mut sb_state);
     }
 
-    let sel_sat = state
-        .satellites
-        .get(state.selected_row)
-        .or_else(|| state.satellites.first());
+    let sel_sat = if state.selected_domain == 3 {
+        state.satellites.get(state.selected_row)
+    } else {
+        matched_sats
+            .get(start_idx)
+            .and_then(|&i| state.satellites.get(i))
+    }
+    .or_else(|| state.satellites.first());
     let mut detail_lines = if let Some(s) = sel_sat {
         vec![
             Line::from(vec![
@@ -231,12 +246,48 @@ pub fn render_satint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
             ]),
             Line::from(vec![
                 Span::styled("Model       : ", Style::default().fg(FG_MUTED)),
-                Span::styled("CelesTrak GP + SGP4 WGS-84 + wheretheiss.at", Style::default().fg(FG_SECONDARY)),
+                Span::styled("CelesTrak GP + SGP4 WGS-84 + SatNOGS DB", Style::default().fg(FG_SECONDARY)),
             ]),
         ]
     } else {
         vec![Line::from(Span::styled("CelesTrak uydu verisi yukleniyor...", Style::default().fg(FG_MUTED)))]
     };
+
+    // SENTINEL v2: Secili uydunun canli SatNOGS transponder/frekans listesi
+    if let Some(s) = sel_sat {
+        if let Some(txs) = state.satnogs_transmitters.get(&s.norad_id) {
+            if !txs.is_empty() {
+                detail_lines.push(Line::from(Span::styled(
+                    format!("--- SATNOGS CANLI TRANSPONDERLER ({}) ---", txs.len()),
+                    Style::default().fg(TELETEXT_GREEN).add_modifier(Modifier::BOLD),
+                )));
+                for tx in txs.iter().take(2) {
+                    let dl = tx
+                        .downlink_mhz
+                        .map(|m| format!("{:.3}MHz", m))
+                        .unwrap_or_else(|| "-".into());
+                    let ul = tx
+                        .uplink_mhz
+                        .map(|m| format!(" UL:{:.3}", m))
+                        .unwrap_or_default();
+                    detail_lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("[TX:{}] ", tx.mode),
+                            Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            format!("DL:{}{} │ ", dl, ul),
+                            Style::default().fg(TELETEXT_CYAN),
+                        ),
+                        Span::styled(
+                            tx.description.chars().take(34).collect::<String>(),
+                            Style::default().fg(FG_PRIMARY),
+                        ),
+                    ]));
+                }
+            }
+        }
+    }
 
     let mut recon: Vec<_> = state.recon_windows.iter().collect();
     recon.sort_by_key(|r| r.aos_secs);
@@ -290,12 +341,39 @@ pub fn render_satint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         }
     }
 
+    if !state.rocket_launches.is_empty() {
+        detail_lines.push(Line::from(Span::styled(
+            format!("--- YAKLASAN ROKET FIRLATMALARI (LL2: {}) ---", state.rocket_launches.len()),
+            Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD),
+        )));
+        for ln in state.rocket_launches.iter().take(2) {
+            detail_lines.push(Line::from(vec![
+                Span::styled(format!("[{}] ", ln.status), Style::default().fg(TELETEXT_GREEN).add_modifier(Modifier::BOLD)),
+                Span::styled(ln.name.chars().take(28).collect::<String>(), Style::default().fg(FG_PRIMARY)),
+                Span::styled(format!(" │ {} │ {}", ln.orbit, ln.net_utc.chars().take(16).collect::<String>()), Style::default().fg(TELETEXT_CYAN)),
+            ]));
+        }
+    }
+    if !state.dsn_links.is_empty() {
+        let dsn_summary: String = state
+            .dsn_links
+            .iter()
+            .take(4)
+            .map(|d| format!("{}:{}({} {:.0}k)", d.dish, d.spacecraft, d.signal_band, d.down_rate_kbps))
+            .collect::<Vec<_>>()
+            .join(" │ ");
+        detail_lines.push(Line::from(vec![
+            Span::styled("[DSN-70M] ", Style::default().fg(TELETEXT_MAGENTA).add_modifier(Modifier::BOLD)),
+            Span::styled(dsn_summary, Style::default().fg(FG_SECONDARY)),
+        ]));
+    }
+
     let aos_p = Paragraph::new(detail_lines).block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(BORDER_DIM))
-            .title(" [ YER ISTASYONU & YORUNGE TELEMETRISI ] ")
+            .title(" [ YER ISTASYONU, RECON, ROKET (S-4) & NASA DSN ] ")
             .style(Style::default().bg(BG_PANEL).fg(FG_PRIMARY)),
     );
     frame.render_widget(aos_p, right_chunks[1]);

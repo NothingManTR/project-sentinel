@@ -28,6 +28,9 @@ async fn lookup_airport_hexdb(code: &str) -> Option<(String, f64, f64)> {
     let v: serde_json::Value = resp.json().await.ok()?;
     let lat = v["latitude"].as_f64()?;
     let lon = v["longitude"].as_f64()?;
+    if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+        return None;
+    }
     let name = v["airport"]
         .as_str()
         .or_else(|| v["region_name"].as_str())
@@ -92,7 +95,10 @@ pub async fn fetch_flight_schedule(
     fa_key: Option<&str>,
 ) -> Option<FlightScheduleInfo> {
     let cs = callsign.trim().to_uppercase();
-    if cs.len() < 3 {
+    if cs.len() < 3
+        || cs.len() > 16
+        || !cs.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
         return None;
     }
 
@@ -100,7 +106,9 @@ pub async fn fetch_flight_schedule(
         let url = format!("https://aeroapi.flightaware.com/aeroapi/flights/{}", cs);
         match client().get(&url).header("x-apikey", key.trim()).send().await {
             Ok(resp) if resp.status().is_success() => {
-                let txt = resp.text().await.unwrap_or_default();
+                let txt = crate::read_text_limited(resp, 2 * 1024 * 1024)
+                    .await
+                    .unwrap_or_default();
                 parse_flightaware_json(&txt, &cs)
             }
             _ => None,

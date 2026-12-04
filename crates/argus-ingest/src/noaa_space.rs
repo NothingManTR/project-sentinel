@@ -24,27 +24,22 @@ impl NoaaSpaceClient {
     /// NOAA SWPC Planetary K-Index ve GOES X-Ray Flare akışını canlı sorgular
     pub async fn fetch_space_weather(&self) -> anyhow::Result<SolarWeather> {
         let kp_url = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json";
-        let resp = self.client.get(kp_url).send().await?;
+        let xray_url = "https://services.swpc.noaa.gov/json/goes/primary/xray-flares-latest.json";
 
-        let mut kp = 0.0;
-        if resp.status().is_success() {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                if let Some(arr) = json.as_array() {
-                    if let Some(last_row) = arr.last() {
-                        if let Some(val_str) = last_row.get(1).and_then(|v| v.as_str()) {
-                            if let Ok(parsed_kp) = val_str.parse::<f64>() {
-                                kp = parsed_kp;
-                            }
-                        }
-                    }
-                }
-            }
+        let (kp_res, xray_res) = tokio::join!(self.client.get(kp_url).send(), self.client.get(xray_url).send());
+
+        let resp = kp_res?;
+        if !resp.status().is_success() {
+            anyhow::bail!("NOAA SWPC HTTP {}", resp.status());
         }
+
+        let json: serde_json::Value = resp.json().await?;
+        let kp = parse_latest_kp(&json)
+            .ok_or_else(|| anyhow::anyhow!("NOAA SWPC Kp degeri ayristirilamadi"))?;
 
         // Gerçek GOES X-Ray Flare sınıfını çek
         let mut flare_class = "N/A".to_string();
-        let xray_url = "https://services.swpc.noaa.gov/json/goes/primary/xray-flares-latest.json";
-        if let Ok(x_resp) = self.client.get(xray_url).send().await {
+        if let Ok(x_resp) = xray_res {
             if x_resp.status().is_success() {
                 if let Ok(x_json) = x_resp.json::<serde_json::Value>().await {
                     if let Some(first) = x_json.as_array().and_then(|a| a.first()) {
@@ -80,5 +75,44 @@ impl NoaaSpaceClient {
             storm_level,
             updated: Utc::now(),
         })
+    }
+}
+
+fn parse_latest_kp(json: &serde_json::Value) -> Option<f64> {
+    let arr = json.as_array()?;
+    for row in arr.iter().rev() {
+        let candidate = row
+            .get(1)
+            .or_else(|| row.get("Kp"))
+            .or_else(|| row.get("kp_index"));
+        if let Some(val) = candidate {
+            let parsed = val
+                .as_f64()
+                .or_else(|| val.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
+            if let Some(kp) = parsed.filter(|v| v.is_finite() && (0.0..=9.5).contains(v)) {
+                return Some(kp);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_latest_kp_formats_and_trailing_null() {
+        let arr_fmt = serde_json::json!([
+            ["time_tag", "Kp", "a_running", "station_count"],
+            ["2026-11-20 12:00:00", "4.33", "32", "8"],
+            ["2026-11-20 15:00:00", null, null, "0"]
+        ]);
+        assert_eq!(parse_latest_kp(&arr_fmt), Some(4.33));
+
+        let obj_fmt = serde_json::json!([
+            {"time_tag": "2026-11-20T15:00:00Z", "Kp": 5.67}
+        ]);
+        assert_eq!(parse_latest_kp(&obj_fmt), Some(5.67));
     }
 }

@@ -13,6 +13,88 @@ use ratatui::{
 };
 
 pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
+    if area.width < 20 || area.height < 8 {
+        return;
+    }
+
+    let root = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(7)])
+        .split(area);
+
+    use argus_core::i18n::t;
+    // Ust Alt-Sekme Seridi: KiwiSDR HF <-> Dunya Radyosu FM/Haber <-> DF/TDoA Konum Kestirme
+    let tab0_lbl = format!(" [1: KiwiSDR HF ({})] ", state.sdr_nodes.len());
+    let tab1_lbl = format!(" [2: {} ({})] ", t("Dunya Radyosu", "World Radio"), state.world_radios.len());
+    let tab2_lbl = format!(" [3: {} ({})] ", t("DF/TDoA Kestirme", "DF/TDoA Locator"), state.df_fixes.len());
+    let t0_w = tab0_lbl.chars().count() as u16;
+    let t1_w = tab1_lbl.chars().count() as u16;
+    let t2_w = tab2_lbl.chars().count() as u16;
+    state.hit_tester.register(
+        Rect { x: root[0].x, y: root[0].y, width: t0_w.min(root[0].width), height: 1 },
+        HitTarget::SigintSubTab(0),
+    );
+    if t0_w + 1 < root[0].width {
+        state.hit_tester.register(
+            Rect {
+                x: root[0].x + t0_w + 1,
+                y: root[0].y,
+                width: t1_w.min(root[0].width.saturating_sub(t0_w + 1)),
+                height: 1,
+            },
+            HitTarget::SigintSubTab(1),
+        );
+    }
+    if t0_w + t1_w + 2 < root[0].width {
+        state.hit_tester.register(
+            Rect {
+                x: root[0].x + t0_w + t1_w + 2,
+                y: root[0].y,
+                width: t2_w.min(root[0].width.saturating_sub(t0_w + t1_w + 2)),
+                height: 1,
+            },
+            HitTarget::SigintSubTab(2),
+        );
+    }
+    let tab_style = |active: bool| {
+        if active {
+            Style::default()
+                .fg(TELETEXT_BLACK)
+                .bg(TELETEXT_CYAN)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(FG_SECONDARY)
+                .bg(BG_SURFACE)
+                .add_modifier(Modifier::BOLD)
+        }
+    };
+    let tab_line = Line::from(vec![
+        Span::styled(tab0_lbl, tab_style(state.sigint_sub_tab == 0)),
+        Span::raw(" "),
+        Span::styled(tab1_lbl, tab_style(state.sigint_sub_tab == 1)),
+        Span::raw(" "),
+        Span::styled(tab2_lbl, tab_style(state.sigint_sub_tab == 2)),
+        Span::styled(
+            "   │  Sol/Sag: Kadran  │  S/Enter: Canli Yayin",
+            Style::default().fg(FG_MUTED),
+        ),
+    ]);
+    frame.render_widget(
+        Paragraph::new(tab_line).style(Style::default().bg(BG_PRIMARY)),
+        root[0],
+    );
+
+    if state.sigint_sub_tab == 1 {
+        render_world_radio_tuner(frame, root[1], state);
+        return;
+    }
+    if state.sigint_sub_tab == 2 {
+        render_df_triangulation_tab(frame, root[1], state);
+        return;
+    }
+
+    let area = root[1];
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -105,16 +187,17 @@ pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
     };
 
     let mut cur_x = chunks[0].x + 1 + hdr_prefix.chars().count() as u16;
+    let tuner_right = chunks[0].x.saturating_add(chunks[0].width.saturating_sub(1));
     let register_tuner_btn = |state: &mut AppState, x: &mut u16, label: &str, target: HitTarget| {
         let w = label.chars().count() as u16;
-        if *x < chunks[0].x + chunks[0].width {
-            let aw = (chunks[0].x + chunks[0].width - *x).min(w);
+        if *x < tuner_right {
+            let aw = tuner_right.saturating_sub(*x).min(w);
             state.hit_tester.register(
                 Rect { x: *x, y: chunks[0].y + 1, width: aw, height: 1 },
                 target,
             );
         }
-        *x += w + 1;
+        *x = x.saturating_add(w).saturating_add(1);
     };
 
     register_tuner_btn(state, &mut cur_x, &freq_str, HitTarget::ToggleSdrFreqInput);
@@ -273,13 +356,25 @@ pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         Style::default().fg(TELETEXT_CYAN),
     )]));
 
+    let wf_inner_h = mid_chunks[0].height.saturating_sub(2) as usize;
+    let footer_lines_needed = usize::from(!state.hf_prop_spots.is_empty())
+        + usize::from(state.sdr_cw_enabled)
+        + if state.sdr_scanner_enabled || !state.sdr_scan_hits.is_empty() {
+            1 + state.sdr_scan_hits.len().min(4)
+        } else {
+            0
+        };
+    let max_wf_rows = wf_inner_h
+        .saturating_sub(1 + footer_lines_needed)
+        .clamp(1, 14);
+
     if state.waterfall_data.is_empty() {
         waterfall_lines.push(Line::from(Span::styled(
             " [!] Canli DFT spektrumu icin 'S' tusuna basarak KiwiSDR baglantisini acin.",
             Style::default().fg(FG_MUTED),
         )));
     } else {
-        for row in state.waterfall_data.iter().rev().take(9) {
+        for row in state.waterfall_data.iter().rev().take(max_wf_rows) {
             let mut row_spans = Vec::new();
             for val in row.iter() {
                 let (ch, col) = if *val > 180 {
@@ -297,6 +392,29 @@ pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
             }
             waterfall_lines.push(Line::from(row_spans));
         }
+    }
+
+    if !state.hf_prop_spots.is_empty() {
+        let mut band_counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for sp in state.hf_prop_spots.iter() {
+            *band_counts.entry(sp.band.as_str()).or_insert(0) += 1;
+        }
+        let bands_str: String = band_counts
+            .into_iter()
+            .take(6)
+            .map(|(b, c)| format!("{}:{}", b, c))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let last_dx = state
+            .hf_prop_spots
+            .iter()
+            .last()
+            .map(|s| format!("{} {:.1}kHz +{}dB", s.dx_call, s.freq_khz, s.snr_db))
+            .unwrap_or_default();
+        waterfall_lines.push(Line::from(vec![
+            Span::styled(" [S-6 RBN HF] ", Style::default().fg(TELETEXT_MAGENTA).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{} │ Son: {}", bands_str, last_dx), Style::default().fg(TELETEXT_CYAN)),
+        ]));
     }
 
     if state.sdr_cw_enabled {
@@ -498,19 +616,28 @@ pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
     let header = Row::new(header_cells).height(1).style(Style::default().bg(BG_SURFACE));
 
     let mut rows = Vec::new();
-    let mut eams: Vec<_> = state.eam_messages.iter().collect();
-    eams.reverse();
+    let eam_total = state.eam_messages.len();
     let visible_rows = chunks[2].height.saturating_sub(3) as usize;
-    let max_scroll = eams.len().saturating_sub(1);
+    let max_scroll = eam_total.saturating_sub(1);
     if state.eam_scroll > max_scroll {
         state.eam_scroll = max_scroll;
     }
     let start_idx = state.eam_scroll;
+    let mut eam_hits: Vec<(u16, usize)> = Vec::with_capacity(visible_rows);
 
-    for (row_offset, msg) in eams.iter().skip(start_idx).take(visible_rows).enumerate() {
+    for (row_offset, msg) in state
+        .eam_messages
+        .iter()
+        .rev()
+        .skip(start_idx)
+        .take(visible_rows)
+        .enumerate()
+    {
         let actual_idx = start_idx + row_offset;
+        let is_sel = (state.selected_domain == 30 && state.selected_row == actual_idx)
+            || (state.selected_domain != 30 && row_offset == 0);
         let is_flash = msg.is_flash_override;
-        let row_style = if row_offset == 0 {
+        let row_style = if is_sel {
             Style::default()
                 .fg(TELETEXT_YELLOW)
                 .bg(BG_HIGHLIGHT)
@@ -522,7 +649,7 @@ pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         };
 
         let status_tag = if is_flash { "FLASH / SKYKING" } else { "STANDART EAM" };
-        let time_prefix = if row_offset == 0 {
+        let time_prefix = if is_sel {
             format!("> {}", msg.timestamp.format("%H:%M:%S"))
         } else {
             format!("  {}", msg.timestamp.format("%H:%M:%S"))
@@ -539,14 +666,18 @@ pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         ];
 
         rows.push(Row::new(cells).style(row_style));
-
-        let row_area = Rect {
-            x: chunks[2].x + 1,
-            y: chunks[2].y + 2 + row_offset as u16,
-            width: chunks[2].width.saturating_sub(2),
-            height: 1,
-        };
-        state.hit_tester.register(row_area, HitTarget::TableRow(30, actual_idx));
+        eam_hits.push((chunks[2].y + 2 + row_offset as u16, actual_idx));
+    }
+    for (ry, actual_idx) in eam_hits {
+        state.hit_tester.register(
+            Rect {
+                x: chunks[2].x + 1,
+                y: ry,
+                width: chunks[2].width.saturating_sub(2),
+                height: 1,
+            },
+            HitTarget::TableRow(30, actual_idx),
+        );
     }
 
     let widths = [
@@ -559,12 +690,399 @@ pub fn render_sigint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         Constraint::Length(16),
     ];
 
+    let eam_focused = state.sigint_focus == 1;
+    let eam_focus_tag = if eam_focused { "ODAK" } else { "Tab: Odakla" };
+    let table = Table::new(rows, widths).header(header).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(if eam_focused { BORDER_ACTIVE } else { BORDER_DIM }))
+            .title(format!(
+                " [EAM.WATCH DOGRULANMIS HFGCS MESAJ AKISI ({}) | {}] ",
+                eam_total, eam_focus_tag
+            ))
+            .style(Style::default().bg(BG_PRIMARY).fg(FG_PRIMARY)),
+    );
+    frame.render_widget(table, chunks[2]);
+}
+
+fn render_world_radio_tuner(frame: &mut Frame, area: Rect, state: &mut AppState) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(10), Constraint::Min(6)])
+        .split(area);
+
+    let total = state.world_radios.len();
+    if total > 0 && state.active_world_radio_idx >= total {
+        state.active_world_radio_idx = total - 1;
+    }
+    let cur = state.world_radios.get(state.active_world_radio_idx).cloned();
+
+    // Kontrol butonlari (satir 1)
+    let prev_lbl = " [< ONCEKI] ";
+    let play_lbl = if state.world_radio_playing {
+        " [S: YAYINI DURDUR] "
+    } else {
+        " [S: CANLI DINLE (ffmpeg)] "
+    };
+    let next_lbl = " [SONRAKI >] ";
+    let mut cx = chunks[0].x + 1;
+    let cy = chunks[0].y + 1;
+    let right = chunks[0].x.saturating_add(chunks[0].width.saturating_sub(1));
+    for (lbl, target) in [
+        (prev_lbl, HitTarget::WorldRadioStep(-1)),
+        (play_lbl, HitTarget::ToggleRadioAudio),
+        (next_lbl, HitTarget::WorldRadioStep(1)),
+    ] {
+        let w = lbl.chars().count() as u16;
+        if cx < right {
+            state.hit_tester.register(
+                Rect { x: cx, y: cy, width: right.saturating_sub(cx).min(w), height: 1 },
+                target,
+            );
+        }
+        cx = cx.saturating_add(w + 1);
+    }
+
+    // Analog Kadran (Scale + Needle)
+    let dial_w = (chunks[0].width.saturating_sub(4) as usize).clamp(16, 120);
+    let needle_pos = if total > 1 {
+        ((state.active_world_radio_idx as f64) / ((total - 1) as f64) * ((dial_w - 1) as f64))
+            .round() as usize
+    } else {
+        dial_w / 2
+    };
+    let mut needle_line = vec![' '; dial_w];
+    needle_line[needle_pos.min(dial_w - 1)] = '▼';
+    let mut scale_line = String::with_capacity(dial_w);
+    for i in 0..dial_w {
+        if i == needle_pos {
+            scale_line.push('█');
+        } else if i % 10 == 0 {
+            scale_line.push('|');
+        } else if i % 5 == 0 {
+            scale_line.push(':');
+        } else {
+            scale_line.push('─');
+        }
+    }
+
+    let (st_title, st_meta, st_tags) = if let Some(ref s) = cur {
+        (
+            format!("{} [{}]", s.name, s.country_code),
+            format!(
+                "Codec: {} | {} kbps | Konum: {:.2}N, {:.2}E | Kanal {}/{}",
+                s.codec,
+                s.bitrate,
+                s.lat,
+                s.lon,
+                state.active_world_radio_idx + 1,
+                total
+            ),
+            format!("Etiketler: {}", if s.tags.is_empty() { "-" } else { &s.tags }),
+        )
+    } else {
+        (
+            "Radio Browser API istasyon dizini yukleniyor...".to_string(),
+            "Anahtarsiz kuresel haber/acil durum radyo yayinlari".to_string(),
+            String::new(),
+        )
+    };
+
+    let tuner_lines = vec![
+        Line::from(vec![
+            Span::styled(
+                prev_lbl,
+                Style::default().fg(TELETEXT_CYAN).bg(BG_SURFACE).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                play_lbl,
+                Style::default()
+                    .fg(TELETEXT_BLACK)
+                    .bg(if state.world_radio_playing { TELETEXT_RED } else { TELETEXT_GREEN })
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(
+                next_lbl,
+                Style::default().fg(TELETEXT_CYAN).bg(BG_SURFACE).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("  DURUM: {}", state.world_radio_status),
+                Style::default().fg(TELETEXT_YELLOW),
+            ),
+        ]),
+        Line::from(Span::styled(
+            format!(" {}", needle_line.into_iter().collect::<String>()),
+            Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            format!(" {}", scale_line),
+            Style::default().fg(TELETEXT_GREEN),
+        )),
+        Line::from(Span::styled(
+            " 88.0      92.0      96.0      100.0     104.0     108.0 MHz (KURESEL ANALOG KADRAN)",
+            Style::default().fg(FG_MUTED),
+        )),
+        Line::from(Span::styled(
+            format!(" ISTASYON : {}", st_title),
+            Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            format!(" TELEMETRI: {}", st_meta),
+            Style::default().fg(TELETEXT_CYAN),
+        )),
+        Line::from(Span::styled(
+            format!(" {}", st_tags),
+            Style::default().fg(FG_SECONDARY),
+        )),
+    ];
+
+    let dial_block = Paragraph::new(tuner_lines).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(BORDER_ACTIVE))
+            .title(" [ DUNYA RADYOSU ANALOG TUNER (RADIO BROWSER API + FFMPEG PCM) ] ")
+            .style(Style::default().bg(BG_PANEL).fg(FG_PRIMARY)),
+    );
+    frame.render_widget(dial_block, chunks[0]);
+
+    // Alt Tablo: Tum Dunya Radyo Istasyonlari
+    let q = state.search_query.trim().to_lowercase();
+    let visible_list: Vec<(usize, _)> = state
+        .world_radios
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            q.is_empty()
+                || s.name.to_lowercase().contains(&q)
+                || s.country_code.to_lowercase().contains(&q)
+                || s.tags.to_lowercase().contains(&q)
+        })
+        .collect();
+
+    let vis_rows = (chunks[1].height.saturating_sub(3) as usize).max(1);
+    let sel_pos = visible_list
+        .iter()
+        .position(|(orig_i, _)| *orig_i == state.active_world_radio_idx)
+        .unwrap_or(0);
+    let offset = if sel_pos >= vis_rows {
+        sel_pos + 1 - vis_rows
+    } else {
+        0
+    };
+
+    let header = Row::new(
+        ["#", "ULKE", "ISTASYON ADI", "CODEC", "BITRATE", "KOORDINAT", "ETIKETLER"]
+            .into_iter()
+            .map(|h| Cell::from(h).style(Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD))),
+    )
+    .style(Style::default().bg(BG_SURFACE));
+
+    let mut rows = Vec::new();
+    let mut hits: Vec<(u16, usize)> = Vec::new();
+    for (row_off, (orig_idx, stn)) in visible_list.iter().skip(offset).take(vis_rows).enumerate() {
+        let is_sel = *orig_idx == state.active_world_radio_idx;
+        let is_live = is_sel && state.world_radio_playing;
+        let marker = if is_live {
+            ">*"
+        } else if is_sel {
+            "> "
+        } else {
+            "  "
+        };
+        let style = if is_live {
+            Style::default()
+                .fg(TELETEXT_BLACK)
+                .bg(TELETEXT_GREEN)
+                .add_modifier(Modifier::BOLD)
+        } else if is_sel {
+            Style::default()
+                .fg(TELETEXT_YELLOW)
+                .bg(BG_HIGHLIGHT)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(FG_PRIMARY)
+        };
+        rows.push(
+            Row::new(vec![
+                Cell::from(format!("{}{:>3}", marker, orig_idx + 1)),
+                Cell::from(stn.country_code.clone()),
+                Cell::from(stn.name.chars().take(30).collect::<String>()),
+                Cell::from(stn.codec.clone()),
+                Cell::from(format!("{}k", stn.bitrate)),
+                Cell::from(format!("{:.1}N,{:.1}E", stn.lat, stn.lon)),
+                Cell::from(stn.tags.chars().take(28).collect::<String>()),
+            ])
+            .style(style),
+        );
+        let ry = chunks[1].y + 2 + row_off as u16;
+        if ry < chunks[1].y + chunks[1].height.saturating_sub(1) {
+            hits.push((ry, *orig_idx));
+        }
+    }
+    for (ry, orig_idx) in hits {
+        state.hit_tester.register(
+            Rect {
+                x: chunks[1].x + 1,
+                y: ry,
+                width: chunks[1].width.saturating_sub(2),
+                height: 1,
+            },
+            HitTarget::SelectWorldRadio(orig_idx),
+        );
+    }
+
+    if rows.is_empty() {
+        rows.push(
+            Row::new(vec![
+                Cell::from(""),
+                Cell::from("--"),
+                Cell::from("Radio Browser API baglantisi bekleniyor..."),
+            ])
+            .style(Style::default().fg(FG_MUTED)),
+        );
+    }
+
+    let widths = [
+        Constraint::Length(6),
+        Constraint::Length(6),
+        Constraint::Percentage(30),
+        Constraint::Length(7),
+        Constraint::Length(8),
+        Constraint::Length(14),
+        Constraint::Min(14),
+    ];
     let table = Table::new(rows, widths).header(header).block(
         Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(BORDER_DIM))
-            .title(" [EAM.WATCH DOGRULANMIS HFGCS MESAJ AKISI] ")
+            .title(format!(
+                " [ KURESEL CANLI RADYO ISTASYONLARI ({}) │ Tikla/Enter: Cal │ Oklar: Kadran ] ",
+                visible_list.len()
+            ))
             .style(Style::default().bg(BG_PRIMARY).fg(FG_PRIMARY)),
     );
-    frame.render_widget(table, chunks[2]);
+    frame.render_widget(table, chunks[1]);
+}
+
+/// SENTINEL v2: Çoklu-Alıcı KiwiSDR Sinyal Konum Kestirme (DF / RSSI Üçgenleme) Sekmesi
+fn render_df_triangulation_tab(frame: &mut Frame, area: Rect, state: &mut AppState) {
+    use argus_core::i18n::t;
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(4), Constraint::Min(6)])
+        .split(area);
+
+    let run_lbl = if state.df_scan_running {
+        t(" [DF TARANIYOR...] ", " [SCANNING DF...] ")
+    } else {
+        t(" [3-Alici DF/TDoA Taramasi Baslat] ", " [Start 3-Receiver DF/TDoA Scan] ")
+    };
+    let rw = run_lbl.chars().count() as u16;
+    state.hit_tester.register(
+        Rect { x: chunks[0].x + 2, y: chunks[0].y + 2, width: rw.min(chunks[0].width.saturating_sub(3)), height: 1 },
+        HitTarget::KiwiDfScanTrigger,
+    );
+
+    let hdr = Paragraph::new(vec![
+        Line::from(vec![
+            Span::styled(t("Hedef Frekans: ", "Target Freq: "), Style::default().fg(FG_MUTED)),
+            Span::styled(
+                format!("{:.1} kHz [{}]", state.current_frequency_khz, state.sdr_mode),
+                Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!(
+                    " │ {}: {} │ {}",
+                    t("Havuzdaki KiwiSDR", "Active KiwiSDR Pool"),
+                    state.sdr_nodes.len(),
+                    t("Sonuc haritada [DF-FIX] halkasi olarak cizilir", "Fix plots on map as [DF-FIX] uncertainty ring")
+                ),
+                Style::default().fg(FG_SECONDARY),
+            ),
+        ]),
+        Line::from(vec![
+            Span::raw(" "),
+            Span::styled(
+                run_lbl,
+                Style::default()
+                    .fg(TELETEXT_BLACK)
+                    .bg(if state.df_scan_running { TELETEXT_YELLOW } else { TELETEXT_GREEN })
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(BORDER_ACTIVE))
+            .title(t(
+                " [ COKLU-ALICI KIWISDR KONUM KESTIRME (DF / RSSI UCGENLEME) ] ",
+                " [ MULTI-RECEIVER KIWISDR DIRECTION FINDING (DF / RSSI TRIANGULATION) ] ",
+            ))
+            .style(Style::default().bg(BG_PANEL)),
+    );
+    frame.render_widget(hdr, chunks[0]);
+
+    let header = Row::new([
+        t("ZAMAN", "TIME"),
+        t("FREKANS", "FREQ"),
+        t("MOD", "MODE"),
+        t("TAHMINI KONUM", "ESTIMATED FIX"),
+        t("BELIRSIZLIK", "UNCERTAINTY"),
+        t("KATILAN ALICILAR (CANLI SNR)", "RECEIVERS (LIVE SNR)"),
+    ])
+    .style(Style::default().fg(TELETEXT_YELLOW).bg(BG_SURFACE).add_modifier(Modifier::BOLD));
+
+    let mut rows = Vec::new();
+    for (idx, fix) in state.df_fixes.iter().enumerate() {
+        let rx_desc = fix
+            .receivers
+            .iter()
+            .map(|(h, _, _, snr)| format!("{}({:.0}dB)", h.split(':').next().unwrap_or(h), snr))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let bg = if idx % 2 == 0 { BG_PANEL } else { BG_PRIMARY };
+        rows.push(
+            Row::new(vec![
+                Cell::from(fix.timestamp.format("%H:%M:%S").to_string()),
+                Cell::from(format!("{:.1} kHz", fix.frequency_khz)),
+                Cell::from(fix.mode.clone()),
+                Cell::from(format!("{:.2}N, {:.2}E", fix.est_lat, fix.est_lon)),
+                Cell::from(format!("±{:.0} km", fix.radius_km)),
+                Cell::from(rx_desc),
+            ])
+            .style(Style::default().fg(TELETEXT_GREEN).bg(bg)),
+        );
+    }
+    if rows.is_empty() {
+        rows.push(
+            Row::new(vec![
+                Cell::from("-"),
+                Cell::from("-"),
+                Cell::from("-"),
+                Cell::from("Henuz DF kestirme yapilmadi"),
+                Cell::from("-"),
+                Cell::from("Yukaridaki [3-Alici DF/TDoA Taramasi Baslat] dugmesine tiklayin."),
+            ])
+            .style(Style::default().fg(FG_MUTED)),
+        );
+    }
+    let widths = [
+        Constraint::Length(10),
+        Constraint::Length(12),
+        Constraint::Length(6),
+        Constraint::Length(18),
+        Constraint::Length(12),
+        Constraint::Min(20),
+    ];
+    let tbl = Table::new(rows, widths).header(header).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(BORDER_DIM))
+            .title(format!(" [ DF KESTIRME GECMISI ({}) ] ", state.df_fixes.len()))
+            .style(Style::default().bg(BG_PRIMARY)),
+    );
+    frame.render_widget(tbl, chunks[1]);
 }

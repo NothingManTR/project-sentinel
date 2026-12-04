@@ -12,30 +12,50 @@ use ratatui::{
 };
 
 pub fn render_geoint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
+    let sidebar_w = if area.width >= 108 { 27 } else { 25 };
     if area.width >= 104 {
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Length(27),
-                Constraint::Min(40),
-                Constraint::Percentage(26),
-            ])
-            .split(area);
+        if state.show_inspector {
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Length(sidebar_w),
+                    Constraint::Min(48),
+                    Constraint::Percentage(22),
+                ])
+                .split(area);
 
-        render_geoint_sidebar(frame, cols[0], state);
+            render_geoint_sidebar(frame, cols[0], state);
 
-        let map_block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER_ACTIVE))
-            .title(" [ GEOINT // TAKTIK OPERASYON HARITASI (V:Stil │ P:Sekil │ G:Koord │ W:Web) ] ")
-            .style(Style::default().bg(BG_PRIMARY));
-        let map_inner = map_block.inner(cols[1]);
-        frame.render_widget(map_block, cols[1]);
-        render_p100_map(frame, map_inner, state);
+            let map_block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER_ACTIVE))
+                .title(" [ GEOINT // TAKTIK HARITA (T:Optik │ Y:Yakin │ K:Kokpit │ X:Ciz │ ::Sorgu │ V:Stil │ P:Simge) ] ")
+                .style(Style::default().bg(BG_PRIMARY));
+            let map_inner = map_block.inner(cols[1]);
+            frame.render_widget(map_block, cols[1]);
+            render_p100_map(frame, map_inner, state);
 
-        render_inspector_panel(frame, cols[2], state);
-    } else {
+            render_inspector_panel(frame, cols[2], state);
+        } else {
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Length(sidebar_w), Constraint::Min(48)])
+                .split(area);
+
+            render_geoint_sidebar(frame, cols[0], state);
+
+            let map_block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER_ACTIVE))
+                .title(" [ GEOINT // GENIS TAKTIK HARITA (I:Denetci Ac │ V:Stil │ P:Simge │ N:Gece/Gunduz │ Shift+W:Web) ] ")
+                .style(Style::default().bg(BG_PRIMARY));
+            let map_inner = map_block.inner(cols[1]);
+            frame.render_widget(map_block, cols[1]);
+            render_p100_map(frame, map_inner, state);
+        }
+    } else if state.show_inspector && area.width >= 60 {
         let main_chunks = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(72), Constraint::Percentage(28)])
@@ -45,13 +65,31 @@ pub fn render_geoint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(BORDER_ACTIVE))
-            .title(" [ GEOINT // TAM EKRAN TAKTIK OPERASYON HARITASI (V:Mod | W:Web | +/-:Zoom) ] ")
+            .title(" [ GEOINT // TAKTIK HARITA (I:Genislet │ V:Stil │ Shift+W:Web │ +/-:Zoom) ] ")
             .style(Style::default().bg(BG_PRIMARY));
         let map_inner = map_block.inner(main_chunks[0]);
         frame.render_widget(map_block, main_chunks[0]);
         render_p100_map(frame, map_inner, state);
 
         render_inspector_panel(frame, main_chunks[1], state);
+    } else {
+        let map_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_ACTIVE))
+            .title(" [ GEOINT // TAM EKRAN HARITA (I:Denetci │ V:Stil │ Shift+W:Web │ +/-:Zoom) ] ")
+            .style(Style::default().bg(BG_PRIMARY));
+        let map_inner = map_block.inner(area);
+        frame.render_widget(map_block, area);
+        render_p100_map(frame, map_inner, state);
+    }
+}
+
+fn fmt_compact(n: usize) -> String {
+    if n >= 1000 {
+        format!("{:.1}k", (n as f64) / 1000.0)
+    } else {
+        n.to_string()
     }
 }
 
@@ -60,6 +98,7 @@ fn render_geoint_sidebar(frame: &mut Frame, area: Rect, state: &mut AppState) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(5),  // Koordinata Git (Go-To Lat,Lon)
+            Constraint::Length(1),  // OSM Overpass Taktik POI Tarama Tetikleyici
             Constraint::Min(10),    // Katman Istatistikleri (Tiklanabilir)
             Constraint::Length(10), // Taktik Cetvel & DVR Ozeti
         ])
@@ -110,27 +149,60 @@ fn render_geoint_sidebar(frame: &mut Frame, area: Rect, state: &mut AppState) {
     frame.render_widget(goto_p, chunks[0]);
     state.hit_tester.register(chunks[0], HitTarget::GeoGoToInput);
 
+    use argus_core::i18n::t;
+    // 1.5 OSM Overpass Taktik POI Tarama Düğmesi
+    let poi_lbl = if state.overpass_running {
+        t(" [OSM POI TARANIYOR...] ", " [SCANNING OSM POIs...] ").to_string()
+    } else {
+        format!(" [{} ({})] ", t("OSM POI Tara", "Scan OSM POIs"), state.tactical_pois.len())
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            poi_lbl,
+            Style::default()
+                .fg(TELETEXT_BLACK)
+                .bg(if state.overpass_running { TELETEXT_YELLOW } else { TELETEXT_GREEN })
+                .add_modifier(Modifier::BOLD),
+        )))
+        .style(Style::default().bg(BG_PRIMARY)),
+        chunks[1],
+    );
+    state.hit_tester.register(chunks[1], HitTarget::OverpassScanTrigger);
+
     // 2. Canli Katman Istatistikleri & Hizli Anahtarlar
+    let layers_area = chunks[2];
+    let ruler_area = chunks[3];
     let mil_air = state.air_targets.iter().filter(|t| t.is_military).count();
     let mil_sea = state.sea_targets.iter().filter(|t| t.is_military).count();
-    let layer_items: [(&str, usize, String, ratatui::style::Color); 11] = [
-        ("Hava (ADS-B)", 0, format!("{} ({}M)", state.air_targets.len(), mil_air), TELETEXT_CYAN),
-        ("Deniz (AIS)", 1, format!("{} ({}W)", state.sea_targets.len(), mil_sea), TELETEXT_GREEN),
-        ("Uydu (SGP4)", 2, format!("{}", state.satellites.len()), TELETEXT_MAGENTA),
-        ("Deprem/Termal", 3, format!("{}/{}", state.earthquakes.len(), state.firms_fires.len()), TELETEXT_YELLOW),
-        ("Catisma (GDELT)", 4, format!("{}", state.acled_events.len()), TELETEXT_RED),
+    let wx_total = state.weather_points.len() + usize::from(state.station_weather.is_some());
+    let layer_items: [(&str, usize, String, ratatui::style::Color); 21] = [
+        ("Hava ADS-B", 0, format!("{}/{}M", fmt_compact(state.air_targets.len()), mil_air), TELETEXT_CYAN),
+        ("Deniz AIS", 1, format!("{}/{}W", fmt_compact(state.sea_targets.len()), mil_sea), TELETEXT_GREEN),
+        ("Uydu SGP4", 2, format!("{}", state.satellites.len()), TELETEXT_MAGENTA),
+        ("Termal", 3, format!("{}", state.firms_fires.len()), TELETEXT_YELLOW),
+        ("Deprem/Cat", 4, format!("{}/{}", state.earthquakes.len(), state.acled_events.len()), TELETEXT_RED),
         ("EW GPS-JAM", 5, format!("{}", state.gps_jamming_zones.len()), TELETEXT_MAGENTA),
+        ("CBRN Radyo", 6, format!("{}", state.radiation_measurements.len()), TELETEXT_GREEN),
         ("KiwiSDR HF", 7, format!("{}", state.sdr_nodes.len()), TELETEXT_GREEN),
-        ("Denizalti Kbl", 8, format!("{}", state.subsea_cables.len()), TELETEXT_CYAN),
-        ("Hava Durumu", 9, format!("{}", state.weather_points.len()), TELETEXT_CYAN),
+        ("Deniz Kbl", 8, format!("{}", state.subsea_cables.len()), TELETEXT_CYAN),
+        ("Hava Dur.", 9, format!("{}", wx_total), TELETEXT_CYAN),
         ("K-4 Fuzyon", 10, format!("{}", state.fusion_clusters.len()), TELETEXT_RED),
-        ("NOTAM/SIGMET", 11, format!("{}", state.airspace_warnings.len()), TELETEXT_YELLOW),
+        ("NOTAM/SIG", 11, format!("{}", state.airspace_warnings.len()), TELETEXT_YELLOW),
+        ("Gece/Gund", 12, "SOLAR".to_string(), TELETEXT_YELLOW),
+        ("Us/Cph/Rkt", 13, format!("{}/{}/{}", state.military_bases.len(), state.frontline_zones.len(), state.rocket_launches.len()), TELETEXT_RED),
+        ("Bln/APR/NV", 14, format!("{}/{}/{}", state.strat_balloons.len(), state.aprs_tracks.len(), state.maritime_warnings.len()), TELETEXT_CYAN),
+        ("Afet/METAR", 15, format!("{}/{}", state.natural_events.len(), state.metar_reports.len()), TELETEXT_GREEN),
+        ("GNSS Izgr", 16, format!("{}", state.gnss_grid.len()), TELETEXT_MAGENTA),
+        ("Skl/Yangin", 17, format!("{}/{}", state.cyclones.len(), state.fire_perimeters.len()), TELETEXT_RED),
+        ("Altyapi", 18, format!("{}", state.infra_sites.len()), TELETEXT_CYAN),
+        ("Ciz/Geofnc", 19, format!("{}", state.whiteboard.annotations.len()), TELETEXT_YELLOW),
+        ("Dunya Rdy", 20, format!("{}", state.world_radios.len()), TELETEXT_GREEN),
     ];
 
-    let max_l = chunks[1].height.saturating_sub(2) as usize;
+    let max_l = layers_area.height.saturating_sub(2) as usize;
     let mut layer_lines = Vec::new();
     for (row_i, (name, bit, cnt, col)) in layer_items.iter().take(max_l).enumerate() {
-        let on = (state.geoint_layers & (1u16 << *bit)) != 0;
+        let on = (state.geoint_layers & (1u32 << *bit)) != 0;
         let mark = if on { "[x]" } else { "[ ]" };
         layer_lines.push(Line::from(vec![
             Span::styled(
@@ -140,7 +212,7 @@ fn render_geoint_sidebar(frame: &mut Frame, area: Rect, state: &mut AppState) {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{:<13}", name),
+                format!("{:<11}", name),
                 Style::default().fg(if on { FG_PRIMARY } else { FG_MUTED }),
             ),
             Span::styled(
@@ -152,9 +224,9 @@ fn render_geoint_sidebar(frame: &mut Frame, area: Rect, state: &mut AppState) {
         ]));
         state.hit_tester.register(
             Rect {
-                x: chunks[1].x + 1,
-                y: chunks[1].y + 1 + row_i as u16,
-                width: chunks[1].width.saturating_sub(2),
+                x: layers_area.x + 1,
+                y: layers_area.y + 1 + row_i as u16,
+                width: layers_area.width.saturating_sub(2),
                 height: 1,
             },
             HitTarget::GeointLayer(*bit),
@@ -169,7 +241,7 @@ fn render_geoint_sidebar(frame: &mut Frame, area: Rect, state: &mut AppState) {
             .title(" [ KATMANLAR (TIKLA) ] ")
             .style(Style::default().bg(BG_PANEL)),
     );
-    frame.render_widget(layers_p, chunks[1]);
+    frame.render_widget(layers_p, layers_area);
 
     // 3. Taktik Cetvel, Radar Ufku & DVR Ozeti
     let mut sum_lines = Vec::new();
@@ -209,6 +281,8 @@ fn render_geoint_sidebar(frame: &mut Frame, area: Rect, state: &mut AppState) {
             "DVR: {} │ {} Kare",
             if state.dvr.replay_offset_mins == 0 && state.dvr.active_archive.is_none() {
                 "CANLI".to_string()
+            } else if state.dvr.active_archive.is_some() && state.dvr.replay_offset_mins == 0 {
+                format!("ARSIV ({}x)", state.dvr.play_speed)
             } else {
                 format!("-{}dk ({}x)", state.dvr.replay_offset_mins, state.dvr.play_speed)
             },
@@ -233,5 +307,5 @@ fn render_geoint_sidebar(frame: &mut Frame, area: Rect, state: &mut AppState) {
             .title(" [ CETVEL & DVR ] ")
             .style(Style::default().bg(BG_PANEL)),
     );
-    frame.render_widget(sum_p, chunks[2]);
+    frame.render_widget(sum_p, ruler_area);
 }

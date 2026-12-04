@@ -3,8 +3,8 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fmt::Write as FmtWrite;
-use std::fs::{self, OpenOptions};
-use std::io::Write as IoWrite;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write as IoWrite};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,17 +36,21 @@ impl Default for CompactTrackPoint {
     }
 }
 
+fn finite_f32(v: f64) -> f32 {
+    if v.is_finite() { v as f32 } else { 0.0 }
+}
+
 impl CompactTrackPoint {
     pub fn from_track(t: &TargetTrack) -> Self {
         Self {
             id: t.id.clone(),
             callsign: t.callsign.clone(),
             domain: t.domain,
-            lat: t.geo.lat as f32,
-            lon: t.geo.lon as f32,
-            alt_m: t.geo.alt_m.unwrap_or(0.0) as f32,
-            spd_kts: t.speed_kts.unwrap_or(0.0) as f32,
-            hdg_deg: t.heading_deg.unwrap_or(0.0) as f32,
+            lat: finite_f32(t.geo.lat),
+            lon: finite_f32(t.geo.lon),
+            alt_m: finite_f32(t.geo.alt_m.unwrap_or(0.0)),
+            spd_kts: finite_f32(t.speed_kts.unwrap_or(0.0)),
+            hdg_deg: finite_f32(t.heading_deg.unwrap_or(0.0)),
             is_military: t.is_military,
         }
     }
@@ -115,21 +119,23 @@ impl DvrTimeline {
     pub fn record_if_due_in(&mut self, state: &crate::state::AppState, dir: &Path) {
         let now = Utc::now();
         if let Some(last) = self.last_recorded_at {
-            if (now - last).num_seconds() < 60 {
+            if now >= last && (now - last).num_seconds() < 60 {
                 return;
             }
         }
 
-        let mut tracks = Vec::with_capacity(state.targets.len().min(2500));
+        const MAX_DVR_TRACKS_PER_SNAP: usize = 1000;
+        const MAX_LIVE_DVR_SNAPSHOTS: usize = 180;
+        let mut tracks = Vec::with_capacity(state.targets.len().min(MAX_DVR_TRACKS_PER_SNAP));
         for t in state.targets.iter().filter(|t| t.is_military) {
-            if tracks.len() >= 2500 {
+            if tracks.len() >= MAX_DVR_TRACKS_PER_SNAP {
                 break;
             }
             tracks.push(CompactTrackPoint::from_track(t));
         }
-        if tracks.len() < 2500 {
+        if tracks.len() < MAX_DVR_TRACKS_PER_SNAP {
             for t in state.targets.iter().filter(|t| !t.is_military) {
-                if tracks.len() >= 2500 {
+                if tracks.len() >= MAX_DVR_TRACKS_PER_SNAP {
                     break;
                 }
                 tracks.push(CompactTrackPoint::from_track(t));
@@ -152,9 +158,9 @@ impl DvrTimeline {
             alert_summary,
         };
 
-        // Arsiv inceleme modunda degilsek RAM halka tamponunu guncelle
+        // Arsiv inceleme modunda degilsek RAM halka tamponunu guncelle (maks 180 kare = 3 saat)
         if self.active_archive.is_none() {
-            if self.snapshots.len() >= 360 {
+            while self.snapshots.len() >= MAX_LIVE_DVR_SNAPSHOTS {
                 self.snapshots.pop_front();
             }
             self.snapshots.push_back(snap.clone());
@@ -166,8 +172,12 @@ impl DvrTimeline {
 
     pub fn max_offset_mins(&self) -> u32 {
         if let (Some(oldest), Some(newest)) = (self.snapshots.front(), self.snapshots.back()) {
-            let span = (newest.timestamp - oldest.timestamp).num_minutes().unsigned_abs() as u32;
-            span.max(self.snapshots.len().saturating_sub(1) as u32).clamp(60, 1440)
+            let span = (newest.timestamp - oldest.timestamp)
+                .num_minutes()
+                .unsigned_abs()
+                .min(1440) as u32;
+            span.max(self.snapshots.len().saturating_sub(1).min(1440) as u32)
+                .clamp(60, 1440)
         } else {
             60
         }
@@ -206,16 +216,21 @@ impl DvrTimeline {
     }
 
     pub fn step_offset(&mut self, delta_mins: i32) {
+        self.step_offset_in(delta_mins, Path::new("recordings"));
+    }
+
+    pub fn step_offset_in(&mut self, delta_mins: i32, dir: &Path) {
         if delta_mins == 0 {
             self.replay_offset_mins = 0;
             self.is_playing = false;
             if self.active_archive.is_some() {
                 self.active_archive = None;
-                let _ = self.load_recent_from_dir(Path::new("recordings"), 180);
+                let _ = self.load_recent_from_dir(dir, 180);
             }
         } else {
-            let max_m = self.max_offset_mins() as i32;
-            self.replay_offset_mins = (self.replay_offset_mins as i32 - delta_mins).clamp(0, max_m) as u32;
+            let max_m = self.max_offset_mins() as i64;
+            self.replay_offset_mins =
+                (self.replay_offset_mins as i64 - delta_mins as i64).clamp(0, max_m) as u32;
             if self.replay_offset_mins == 0 {
                 self.is_playing = false;
             }
@@ -262,6 +277,9 @@ impl DvrTimeline {
         let mut pts: Vec<(f64, f64)> = Vec::new();
         for snap in &self.snapshots {
             if let Some(tp) = snap.tracks.iter().find(|t| t.id == target_id) {
+                if !tp.lon.is_finite() || !tp.lat.is_finite() {
+                    continue;
+                }
                 let pt = (tp.lon as f64, tp.lat as f64);
                 let should_push = match pts.last() {
                     Some(&(lx, ly)) => (lx - pt.0).abs() > 0.0005 || (ly - pt.1).abs() > 0.0005,
@@ -291,12 +309,46 @@ impl DvrTimeline {
         out
     }
 
-    /// Belirli bir JSONL arsiv dosyasindan son `max_snapshots` kaydi RAM'e yukler.
+    /// Belirli bir JSONL arsiv dosyasindan yalnizca dosya kuyrugundan (tail-seek) son `max_snapshots` kaydi RAM'e yukler.
+    /// 350+ MB gunluk arsivlerde bile tum dosyayi RAM'e okumadan < 16 MB kuyruk taramasi yapar!
     pub fn load_jsonl_file(&mut self, path: &Path, max_snapshots: usize) -> std::io::Result<usize> {
-        let content = fs::read_to_string(path)?;
-        let mut loaded: VecDeque<DvrSnapshot> = VecDeque::new();
-        for line in content.lines() {
-            let trimmed = line.trim();
+        if max_snapshots == 0 {
+            self.snapshots.clear();
+            return Ok(0);
+        }
+        let mut file = File::open(path)?;
+        let file_len = file.metadata()?.len();
+        // Kare basina ~320 KB ortalama; dev dosyalarda en fazla 20 MB kuyruk oku
+        let tail_budget = (max_snapshots.max(1) as u64)
+            .saturating_mul(320_000)
+            .clamp(2 * 1024 * 1024, 20 * 1024 * 1024);
+
+        let skipped_head = if file_len > tail_budget {
+            file.seek(SeekFrom::End(-(tail_budget as i64)))?;
+            true
+        } else {
+            false
+        };
+
+        let mut reader = BufReader::with_capacity(64 * 1024, file);
+        let mut raw_line = Vec::with_capacity(64 * 1024);
+        if skipped_head {
+            // Ilk yarim satiri (cok-baytli UTF-8 ortasina denk gelse bile) guvenle atla
+            let _ = reader.read_until(b'\n', &mut raw_line)?;
+            raw_line.clear();
+        }
+
+        let mut loaded: VecDeque<DvrSnapshot> = VecDeque::with_capacity(max_snapshots.min(128));
+        loop {
+            raw_line.clear();
+            let n = reader.read_until(b'\n', &mut raw_line)?;
+            if n == 0 {
+                break;
+            }
+            let Ok(text) = std::str::from_utf8(&raw_line) else {
+                continue;
+            };
+            let trimmed = text.trim();
             if trimmed.is_empty() {
                 continue;
             }
@@ -338,7 +390,7 @@ impl DvrTimeline {
         if files.is_empty() {
             return None;
         }
-        let next_idx = match &self.active_archive {
+        let start_idx = match &self.active_archive {
             None => Some(0),
             Some(cur) => {
                 let pos = files.iter().position(|f| f == cur);
@@ -348,20 +400,22 @@ impl DvrTimeline {
                 }
             }
         };
-        if let Some(idx) = next_idx {
-            let fname = files[idx].clone();
-            if self.load_jsonl_file(&dir.join(&fname), 360).is_ok() {
-                self.active_archive = Some(fname.clone());
-                self.replay_offset_mins = self.max_offset_mins().min(60);
-                self.is_playing = false;
-                return Some(fname);
+        if let Some(start) = start_idx {
+            for fname in &files[start..] {
+                if let Ok(loaded) = self.load_jsonl_file(&dir.join(fname), 360) {
+                    if loaded > 0 {
+                        self.active_archive = Some(fname.clone());
+                        self.replay_offset_mins = self.max_offset_mins().min(60);
+                        self.is_playing = false;
+                        return Some(fname.clone());
+                    }
+                }
             }
-        } else {
-            self.active_archive = None;
-            self.replay_offset_mins = 0;
-            self.is_playing = false;
-            let _ = self.load_recent_from_dir(dir, 180);
         }
+        self.active_archive = None;
+        self.replay_offset_mins = 0;
+        self.is_playing = false;
+        let _ = self.load_recent_from_dir(dir, 180);
         None
     }
 }
@@ -573,6 +627,53 @@ mod tests {
         reloaded.cycle_speed();
         assert_eq!(reloaded.play_speed, 5);
         assert!(reloaded.advance_playback());
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_dvr_load_jsonl_handles_invalid_utf8_and_zero_max() {
+        let tmp_dir = std::env::temp_dir().join("argus_osint_test_dvr_utf8");
+        let _ = fs::remove_dir_all(&tmp_dir);
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let path = tmp_dir.join("timeline_20261121.jsonl");
+
+        let valid_snap = DvrSnapshot {
+            timestamp: Utc::now(),
+            tracks: vec![],
+            conflict_count: 3,
+            alert_summary: "İstanbul Boğazı geçişi".to_string(),
+        };
+        let valid_line = snapshot_to_json_line(&valid_snap);
+        let mut bytes = Vec::new();
+        // Simulated mid-UTF-8 / corrupted line followed by a valid line
+        bytes.extend_from_slice(&[0xFF, 0xFE, b'b', b'a', b'd', b'\n']);
+        bytes.extend_from_slice(valid_line.as_bytes());
+        bytes.push(b'\n');
+        fs::write(&path, &bytes).unwrap();
+
+        let mut dvr = DvrTimeline::default();
+        assert_eq!(dvr.load_jsonl_file(&path, 0).unwrap(), 0);
+        assert!(dvr.snapshots.is_empty());
+
+        assert_eq!(dvr.load_jsonl_file(&path, 10).unwrap(), 1);
+        assert_eq!(dvr.snapshots[0].conflict_count, 3);
+        assert_eq!(dvr.snapshots[0].alert_summary, "İstanbul Boğazı geçişi");
+
+        // Overflow-safe extreme delta_mins
+        dvr.step_offset(i32::MIN);
+        assert_eq!(dvr.replay_offset_mins, dvr.max_offset_mins());
+
+        // cycle_archive_in skips empty/corrupt archive and loads valid one
+        fs::write(tmp_dir.join("timeline_20261122.jsonl"), "not-json\n").unwrap();
+        let mut cyc = DvrTimeline::default();
+        assert_eq!(
+            cyc.cycle_archive_in(&tmp_dir).as_deref(),
+            Some("timeline_20261121.jsonl")
+        );
+        assert_eq!(cyc.snapshots.len(), 1);
+        assert!(cyc.cycle_archive_in(&tmp_dir).is_none());
+        assert!(cyc.active_archive.is_none());
 
         let _ = fs::remove_dir_all(&tmp_dir);
     }

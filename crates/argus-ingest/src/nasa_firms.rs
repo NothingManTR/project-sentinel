@@ -17,22 +17,23 @@ impl NasaFirmsClient {
         }
     }
 
-    async fn fetch_sensor_fires(&self, key: &str, sensor: &str) -> Vec<FirmsFire> {
+    async fn fetch_sensor_fires(&self, key: &str, sensor: &str) -> anyhow::Result<Vec<FirmsFire>> {
         let url = format!(
             "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{}/{}/15,30,50,48/2",
             key, sensor
         );
 
-        let Ok(resp) = self.client.get(&url).send().await else {
-            return Vec::new();
-        };
+        let resp = self.client.get(&url).send().await?;
         if !resp.status().is_success() {
-            return Vec::new();
+            anyhow::bail!("FIRMS {} HTTP {}", sensor, resp.status());
         }
-        let Ok(csv_text) = resp.text().await else {
-            return Vec::new();
-        };
-        parse_firms_csv(&csv_text)
+        let csv_text = crate::read_text_limited(resp, 16 * 1024 * 1024).await?;
+        let first_line = csv_text.lines().next().unwrap_or("").trim();
+        if !first_line.to_ascii_lowercase().starts_with("latitude") {
+            let preview: String = first_line.chars().take(80).collect();
+            anyhow::bail!("FIRMS {} gecersiz yanit: {}", sensor, preview);
+        }
+        Ok(parse_firms_csv(&csv_text))
     }
 
     /// VIIRS (NOAA-20 + SNPP) NRT Termal Yangın / Patlama verilerini birleştirerek çeker
@@ -43,14 +44,26 @@ impl NasaFirmsClient {
         };
 
         // Doğu Akdeniz, Türkiye, Karadeniz, Kafkaslar ve Orta Doğu kapsama alanı
-        let (noaa_fires, snpp_fires) = tokio::join!(
+        let (noaa_res, snpp_res) = tokio::join!(
             self.fetch_sensor_fires(&key, "VIIRS_NOAA20_NRT"),
             self.fetch_sensor_fires(&key, "VIIRS_SNPP_NRT"),
         );
 
-        let mut combined = Vec::with_capacity(noaa_fires.len() + snpp_fires.len());
-        combined.extend(noaa_fires);
-        combined.extend(snpp_fires);
+        let mut combined = Vec::new();
+        let mut any_ok = false;
+        let mut last_err = None;
+        for res in [noaa_res, snpp_res] {
+            match res {
+                Ok(v) => {
+                    any_ok = true;
+                    combined.extend(v);
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        if !any_ok {
+            return Err(last_err.unwrap_or_else(|| anyhow::anyhow!("NASA FIRMS yanit vermedi")));
+        }
 
         Ok(merge_and_dedup_fires(combined))
     }
@@ -69,6 +82,15 @@ pub fn parse_firms_csv(csv_text: &str) -> Vec<FirmsFire> {
                 parts[1].trim().parse::<f64>(),
                 parts[2].trim().parse::<f64>(),
             ) {
+                if !lat.is_finite()
+                    || !lon.is_finite()
+                    || !bright.is_finite()
+                    || lat.abs() > 90.0
+                    || lon.abs() > 180.0
+                    || (lat == 0.0 && lon == 0.0)
+                {
+                    continue;
+                }
                 fires.push(FirmsFire {
                     lat,
                     lon,

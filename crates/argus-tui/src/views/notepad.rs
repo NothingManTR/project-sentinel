@@ -25,8 +25,9 @@ pub fn render_notepad_view(frame: &mut Frame, area: Rect, state: &mut AppState) 
         .split(area);
 
     // 1. Ust Arac Cubugu (Tiklanabilir butonlar)
+    let title_badge = " NOTLAR & AI ARSIVI ";
     let mut bar_spans = vec![Span::styled(
-        " NOTLAR & AI ARSIVI ",
+        title_badge,
         Style::default()
             .fg(TELETEXT_BLACK)
             .bg(TELETEXT_CYAN)
@@ -40,12 +41,15 @@ pub fn render_notepad_view(frame: &mut Frame, area: Rect, state: &mut AppState) 
         (" [Ctrl+H:HTML Brifing]", 4, TELETEXT_CYAN),
         (" [Ctrl+D:Sil]", 5, TELETEXT_RED),
     ];
-    let mut cx = chunks[0].x + 21;
+    let ai_btn = " [Shift+A:AI SITREP] ";
+    let ai_w = ai_btn.chars().count() as u16;
+    let mut cx = chunks[0].x + title_badge.chars().count() as u16;
     bar_spans.push(Span::styled("│", Style::default().fg(BORDER_DIM).bg(BG_SURFACE)));
     cx += 1;
+    let bar_right = chunks[0].x.saturating_add(chunks[0].width);
     for (lbl, act_id, col) in actions {
         let w = lbl.chars().count() as u16;
-        if cx + w < chunks[0].x + chunks[0].width.saturating_sub(14) {
+        if cx.saturating_add(w) < bar_right.saturating_sub(ai_w) {
             bar_spans.push(Span::styled(
                 lbl,
                 Style::default().fg(col).bg(BG_SURFACE).add_modifier(Modifier::BOLD),
@@ -59,14 +63,14 @@ pub fn render_notepad_view(frame: &mut Frame, area: Rect, state: &mut AppState) 
                 },
                 HitTarget::NotepadAction(act_id),
             );
-            cx += w;
+            cx = cx.saturating_add(w);
         }
     }
-    let ai_btn = " [Shift+A:AI SITREP] ";
-    let ai_w = ai_btn.chars().count() as u16;
-    if chunks[0].x + chunks[0].width > cx + ai_w {
-        let pad = (chunks[0].x + chunks[0].width - cx - ai_w) as usize;
-        bar_spans.push(Span::styled(" ".repeat(pad), Style::default().bg(BG_SURFACE)));
+    if bar_right >= cx.saturating_add(ai_w) {
+        let pad = bar_right.saturating_sub(cx).saturating_sub(ai_w) as usize;
+        if pad > 0 {
+            bar_spans.push(Span::styled(" ".repeat(pad), Style::default().bg(BG_SURFACE)));
+        }
         bar_spans.push(Span::styled(
             ai_btn,
             Style::default()
@@ -76,7 +80,7 @@ pub fn render_notepad_view(frame: &mut Frame, area: Rect, state: &mut AppState) 
         ));
         state.hit_tester.register(
             Rect {
-                x: chunks[0].x + chunks[0].width - ai_w,
+                x: bar_right.saturating_sub(ai_w),
                 y: chunks[0].y,
                 width: ai_w,
                 height: 1,
@@ -90,10 +94,16 @@ pub fn render_notepad_view(frame: &mut Frame, area: Rect, state: &mut AppState) 
     );
 
     // 2. Iki Sutunlu Ana Calisma Alani
-    let sidebar_w = if chunks[1].width >= 90 { 34 } else { 24 };
+    let sidebar_w = if chunks[1].width >= 90 {
+        34
+    } else if chunks[1].width >= 52 {
+        24
+    } else {
+        (chunks[1].width / 3).max(10)
+    };
     let panes = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(sidebar_w), Constraint::Min(20)])
+        .constraints([Constraint::Length(sidebar_w), Constraint::Min(10)])
         .split(chunks[1]);
 
     // 2A. Sol: Dosya & AI Rapor Arsivi
@@ -125,8 +135,8 @@ pub fn render_notepad_view(frame: &mut Frame, area: Rect, state: &mut AppState) 
         .iter()
         .position(|&fi| fi == state.notepad.selected_file_idx)
         .unwrap_or(0);
-    let start_idx = if sel_pos >= max_rows {
-        sel_pos - max_rows + 1
+    let start_idx = if max_rows > 0 && sel_pos >= max_rows {
+        sel_pos + 1 - max_rows
     } else {
         0
     };
@@ -236,7 +246,7 @@ pub fn render_notepad_view(frame: &mut Frame, area: Rect, state: &mut AppState) 
 
     // 3. Alt Durum Cubugu
     let total_lines = state.notepad.content.lines().count().max(1);
-    let total_chars = state.notepad.content.len();
+    let total_chars = state.notepad.content.chars().count();
     let status_line = Line::from(vec![
         Span::styled(
             format!(" DURUM: {} ", state.notepad.status_message),

@@ -26,12 +26,13 @@ pub fn render_osint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         .split(area);
 
     let has_evi = !state.escalation_metrics.is_empty();
-    let evi_h = if has_evi && area.height >= 24 { 6 } else { 0 };
+    let has_pm = !state.geo_markets.is_empty();
+    let evi_h = if (has_evi || has_pm) && area.height >= 24 { 7 } else { 0 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(4),     // 3'lu Taktik HUD Ozet Kartlari
-            Constraint::Length(evi_h), // Y-6: GDELT EVI Kuresel Gerilim Grafik Paneli
+            Constraint::Length(evi_h), // Y-6 EVI + W-3 Polymarket Jeopolitik Risk Paneli
             Constraint::Length(3),     // Tiklanabilir Sekme & Filtre Cubugu
             Constraint::Min(8),        // Ana Tablo (Ajans Haberleri veya GDELT/ACLED Catisma)
         ])
@@ -39,7 +40,18 @@ pub fn render_osint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
 
     render_osint_hud(frame, chunks[0], state);
     if evi_h > 0 {
-        render_osint_evi_chart(frame, chunks[1], state);
+        if has_evi && has_pm && chunks[1].width >= 64 {
+            let split = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(48), Constraint::Percentage(52)])
+                .split(chunks[1]);
+            render_osint_evi_chart(frame, split[0], state);
+            render_polymarket_panel(frame, split[1], state);
+        } else if has_pm && !has_evi {
+            render_polymarket_panel(frame, chunks[1], state);
+        } else {
+            render_osint_evi_chart(frame, chunks[1], state);
+        }
     }
     render_osint_filter_bar(frame, chunks[2], state);
 
@@ -59,7 +71,10 @@ pub fn render_osint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(BORDER_ACTIVE))
-        .title(" [ BOLGESEL & CATISMA HARITASI ] ")
+        .title(argus_core::i18n::t(
+            " [ BOLGESEL & CATISMA HARITASI ] ",
+            " [ REGIONAL & CONFLICT MAP ] ",
+        ))
         .style(Style::default().bg(BG_PRIMARY));
     let mi = mb.inner(right_chunks[0]);
     frame.render_widget(mb, right_chunks[0]);
@@ -157,6 +172,49 @@ fn render_osint_hud(frame: &mut Frame, area: Rect, state: &mut AppState) {
     state
         .hit_tester
         .register(hud_cols[1], HitTarget::OsintCategory(5));
+}
+
+fn render_polymarket_panel(frame: &mut Frame, area: Rect, state: &AppState) {
+    let max_rows = area.height.saturating_sub(2) as usize;
+    let max_q = (area.width as usize).saturating_sub(18).max(12);
+    let mut lines = Vec::new();
+    for m in state.geo_markets.iter().take(max_rows) {
+        let p_col = if m.yes_prob_pct >= 65.0 {
+            TELETEXT_RED
+        } else if m.yes_prob_pct >= 35.0 {
+            TELETEXT_YELLOW
+        } else {
+            TELETEXT_CYAN
+        };
+        let d_col = if m.change_24h_pct >= 1.0 {
+            TELETEXT_RED
+        } else if m.change_24h_pct <= -1.0 {
+            TELETEXT_GREEN
+        } else {
+            FG_MUTED
+        };
+        let q: String = m.question.chars().take(max_q).collect();
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(" {:4.0}% ", m.yes_prob_pct),
+                Style::default().fg(p_col).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("{:+4.0}% ", m.change_24h_pct),
+                Style::default().fg(d_col),
+            ),
+            Span::styled(q, Style::default().fg(FG_PRIMARY)),
+        ]));
+    }
+    let p = Paragraph::new(lines).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_DIM))
+            .title(format!(" [ W-3: POLYMARKET JEOPOLITIK RISK ({}) ] ", state.geo_markets.len()))
+            .style(Style::default().bg(BG_PANEL)),
+    );
+    frame.render_widget(p, area);
 }
 
 fn render_osint_evi_chart(frame: &mut Frame, area: Rect, state: &mut AppState) {
@@ -375,6 +433,7 @@ fn render_conflict_table(frame: &mut Frame, table_area: Rect, state: &mut AppSta
     let total_items = filtered.len();
     let visible_rows = table_area.height.saturating_sub(3) as usize;
     let scroll = state.news_scroll.min(total_items.saturating_sub(1));
+    state.news_scroll = scroll;
 
     let header = Row::new(
         ["TARIH", "ULKE / KONUM", "OLAY TURU", "TARAFLAR", "NOT / DETAY"]
@@ -501,6 +560,7 @@ fn render_news_table(frame: &mut Frame, table_area: Rect, state: &mut AppState) 
     let total_items = news_items.len();
     let visible_rows = table_area.height.saturating_sub(3) as usize;
     let scroll = state.news_scroll.min(total_items.saturating_sub(1));
+    state.news_scroll = scroll;
 
     let header = Row::new(
         ["SAAT", "ONEM", "AJANS", "HABER BASLIGI"]

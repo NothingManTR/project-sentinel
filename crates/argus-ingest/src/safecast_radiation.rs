@@ -41,7 +41,7 @@ impl SafecastClient {
         let resp = self.client.get(url).send().await?;
 
         if !resp.status().is_success() {
-            return Ok(Vec::new());
+            anyhow::bail!("Safecast HTTP {}", resp.status());
         }
 
         let raw_list: Vec<SafecastRawMeasurement> = resp.json().await?;
@@ -50,12 +50,22 @@ impl SafecastClient {
         for item in raw_list {
             let unit = item.unit.unwrap_or_default();
             // Yalnızca radyasyon ölçüm birimlerini (cpm veya uSv/h) kabul et
-            if unit != "cpm" && unit != "uSv/h" && unit != "usv" {
+            if !unit.eq_ignore_ascii_case("cpm")
+                && !unit.eq_ignore_ascii_case("uSv/h")
+                && !unit.eq_ignore_ascii_case("usv")
+            {
                 continue;
             }
 
             if let (Some(val), Some(lat), Some(lon)) = (item.value, item.latitude, item.longitude) {
-                if lat.abs() <= 90.0 && lon.abs() <= 180.0 && val >= 0.0 {
+                if lat.is_finite()
+                    && lon.is_finite()
+                    && val.is_finite()
+                    && !(lat == 0.0 && lon == 0.0)
+                    && lat.abs() <= 90.0
+                    && lon.abs() <= 180.0
+                    && val >= 0.0
+                {
                     let captured_at = item
                         .captured_at
                         .as_deref()

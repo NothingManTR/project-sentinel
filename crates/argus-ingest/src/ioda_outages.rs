@@ -1,5 +1,5 @@
 use argus_core::types::{CyberIncident, ThreatSeverity};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 
 pub struct IodaClient {
     client: reqwest::Client,
@@ -35,7 +35,7 @@ impl IodaClient {
         let resp = self.client.get(&url).send().await?;
 
         if !resp.status().is_success() {
-            return Ok(Vec::new());
+            anyhow::bail!("IODA HTTP {}", resp.status());
         }
 
         let json: serde_json::Value = resp.json().await?;
@@ -47,25 +47,29 @@ impl IodaClient {
                 let entity_name = entity["name"].as_str().unwrap_or("Bilinmeyen").to_string();
                 let entity_code = entity["code"].as_str().unwrap_or("AS0").to_string();
                 let entity_type = entity["type"].as_str().unwrap_or("ASN").to_string();
-                let level = item["level"].as_str().unwrap_or("warning");
+                let level = item["level"].as_str().unwrap_or("warning").to_ascii_lowercase();
                 let condition = item["condition"].as_str().unwrap_or("< normal");
                 let datasource = item["datasource"].as_str().unwrap_or("BGP");
+                let timestamp = item["time"]
+                    .as_i64()
+                    .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0))
+                    .unwrap_or_else(Utc::now);
 
-                let severity = match level {
+                let severity = match level.as_str() {
                     "critical" => ThreatSeverity::Critical,
                     "warning" => ThreatSeverity::Warning,
                     _ => ThreatSeverity::Advisory,
                 };
 
                 incidents.push(CyberIncident {
-                    id: format!("IODA-{}", entity_code),
+                    id: format!("IODA-{}-{}", entity_code, datasource),
                     event_type: "BGP-OUTAGE".to_string(),
                     title: format!("{} ({})", entity_name, entity_type),
                     target: format!("{} Trafik Anomali: {}", datasource, condition),
                     severity,
                     cve: None,
                     asn: Some(entity_code),
-                    timestamp: Utc::now(),
+                    timestamp,
                 });
             }
         }

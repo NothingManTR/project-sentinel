@@ -54,7 +54,10 @@ impl PhotoRenderCtx {
 
     /// UI çiziminin en sonunda aktif uçak fotoğrafı alanını (Inspector veya T-Dossier) çizer
     pub fn render_active_slot(&mut self, frame: &mut Frame, state: &mut AppState) {
-        let new_slot = state.pending_photo_slot.clone();
+        let new_slot = state
+            .pending_photo_slot
+            .as_ref()
+            .map(|(icao, rect)| (icao.to_lowercase(), *rect));
 
         // Sixel / Kitty terminallerinde resim kutusu kapandığında veya konumu değiştiğinde
         // piksel artığı kalmaması için bir sonraki karede ekran temizliği tetiklenir.
@@ -66,39 +69,44 @@ impl PhotoRenderCtx {
             }
         }
 
-        let Some((icao, (x, y, w, h))) = new_slot else {
+        let Some((key, (x, y, w, h))) = new_slot else {
             self.last_rendered_slot = None;
             return;
         };
 
-        if w < 6 || h < 3 {
+        let area = Rect::new(x, y, w, h).intersection(frame.area());
+        if area.width < 6 || area.height < 3 {
             self.last_rendered_slot = None;
             return;
         }
 
-        let key = icao.to_lowercase();
-        let entry_opt = state
-            .aircraft_photo_cache
-            .get(&key)
-            .cloned()
-            .or_else(|| match &state.aircraft_media_status {
-                AircraftMediaStatus::Ready(e) if e.icao.eq_ignore_ascii_case(&key) => Some(e.clone()),
-                _ => None,
-            });
+        let already_decoded = self
+            .active_protocol
+            .as_ref()
+            .is_some_and(|(cur_k, _)| cur_k == &key);
 
-        let Some(entry) = entry_opt else {
-            self.last_rendered_slot = None;
-            return;
-        };
+        if !already_decoded {
+            let entry_opt = state
+                .aircraft_photo_cache
+                .get(&key)
+                .or_else(|| match &state.aircraft_media_status {
+                    AircraftMediaStatus::Ready(e) if e.icao.eq_ignore_ascii_case(&key) => Some(e),
+                    _ => None,
+                });
 
-        if !self.ensure_protocol(&entry) {
-            self.last_rendered_slot = None;
-            return;
+            let Some(entry) = entry_opt else {
+                self.last_rendered_slot = None;
+                return;
+            };
+
+            if !self.ensure_protocol(entry) {
+                self.last_rendered_slot = None;
+                return;
+            }
         }
 
         if let Some((cur_k, proto)) = &mut self.active_protocol {
             if cur_k == &key {
-                let area = Rect::new(x, y, w, h);
                 frame.render_stateful_widget(StatefulImage::default(), area, proto);
                 self.last_rendered_slot = Some((key, (x, y, w, h)));
             }

@@ -3,7 +3,7 @@ mod dossiers;
 mod keys;
 mod mouse;
 
-use crate::audio::AudioManager;
+use crate::audio::{AudioManager, SoundEffect};
 use crate::photo_ui::PhotoRenderCtx;
 use crate::ui::render_main_ui;
 use argus_core::mouse::HitTarget;
@@ -21,17 +21,24 @@ pub struct App {
     pub state: Arc<RwLock<AppState>>,
     pub audio: AudioManager,
     pub photo_ctx: PhotoRenderCtx,
+    pub vault: Option<argus_vault::IntelligenceVault>,
     pub should_quit: bool,
     last_click_time: Instant,
     last_click_target: Option<HitTarget>,
 }
 
 impl App {
-    pub fn new(state: Arc<RwLock<AppState>>, audio: AudioManager, picker: Picker) -> Self {
+    pub fn new(
+        state: Arc<RwLock<AppState>>,
+        audio: AudioManager,
+        picker: Picker,
+        vault: Option<argus_vault::IntelligenceVault>,
+    ) -> Self {
         Self {
             state,
             audio,
             photo_ctx: PhotoRenderCtx::new(picker),
+            vault,
             should_quit: false,
             last_click_time: Instant::now(),
             last_click_target: None,
@@ -39,20 +46,26 @@ impl App {
     }
 
     pub async fn run<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> anyhow::Result<()> {
-        let poll_wait = Duration::from_millis(50);
+        let poll_wait = Duration::from_millis(80);
         let mut needs_redraw = true;
+        let mut data_dirty = false;
         let mut last_redraw = Instant::now();
         let mut last_dvr_tick = Instant::now();
+        let mut last_flap_tick = Instant::now();
+        let mut last_vault_sync = Instant::now();
         let mut last_events_ver = u64::MAX;
         let mut last_sdr_status = String::new();
         let mut last_wf_len = usize::MAX;
         let mut last_sat_len = usize::MAX;
+        let mut radio_active;
+        let mut cockpit_active;
 
         loop {
             if self.should_quit {
                 break;
             }
 
+            let mut pending_notif_dispatch = None;
             {
                 let mut st = self.state.write();
 
@@ -64,14 +77,23 @@ impl App {
                     last_dvr_tick = Instant::now();
                 }
 
-                // Y-1: Bekleyen Kritik Masaustu (notify-send) & Webhook Bildirimlerini gonder
+                // Y-1: Bekleyen Kritik Masaustu (notify-send) & Webhook Bildirimlerini kilit disinda gonder
                 if !st.pending_notifications.is_empty() {
                     let desktop_on = st.config.notifications.desktop_enabled;
                     let webhook = st.config.notifications.webhook_url.clone();
                     let batch: Vec<_> = st.pending_notifications.drain(..).collect();
-                    Self::dispatch_notifications(batch, desktop_on, webhook);
+                    pending_notif_dispatch = Some((batch, desktop_on, webhook));
                 }
 
+                // Faz 1: Split-Flap HUD karakter gecis animasyonu
+                if st.hud_flap_frame > 0 && last_flap_tick.elapsed() >= Duration::from_millis(65) {
+                    st.hud_flap_frame = st.hud_flap_frame.saturating_sub(1);
+                    last_flap_tick = Instant::now();
+                    needs_redraw = true;
+                }
+
+                radio_active = st.is_radio_playing || st.world_radio_playing;
+                cockpit_active = st.active_view == argus_core::types::ActiveView::Cockpit;
                 if st.total_events_received != last_events_ver
                     || st.waterfall_data.len() != last_wf_len
                     || st.satellites.len() != last_sat_len
@@ -81,7 +103,77 @@ impl App {
                     last_wf_len = st.waterfall_data.len();
                     last_sat_len = st.satellites.len();
                     last_sdr_status.clone_from(&st.sdr_status);
-                    needs_redraw = true;
+                    if st.nearby_radius_km.is_some() {
+                        Self::refresh_nearby_contacts(&mut st);
+                    }
+                    data_dirty = true;
+                }
+
+                // SENTINEL v2: 15 saniyede bir SQLite Vault'a askeri izler, alarmlar ve OSINT haberlerini asenkron kuyrukla
+                if last_vault_sync.elapsed() >= Duration::from_secs(15) {
+                    last_vault_sync = Instant::now();
+                    if let Some(ref vault) = self.vault {
+                        let mut batch = Vec::new();
+                        for t in st
+                            .air_targets
+                            .iter()
+                            .filter(|t| t.is_military)
+                            .take(60)
+                            .chain(st.sea_targets.iter().filter(|t| t.is_military).take(40))
+                        {
+                            batch.push(argus_vault::VaultTrackSample {
+                                ts_utc: t.last_seen.timestamp(),
+                                domain: if t.domain == Domain::Air { "AIR".into() } else { "SEA".into() },
+                                target_id: t.id.clone(),
+                                callsign: t.callsign.clone(),
+                                lat: t.geo.lat,
+                                lon: t.geo.lon,
+                                alt_m: t.geo.alt_m,
+                                speed_kts: t.speed_kts,
+                                heading_deg: t.heading_deg,
+                                is_military: t.is_military,
+                            });
+                        }
+                        vault.enqueue_tracks(batch);
+                        for a in st.alerts.iter().rev().take(12) {
+                            let grade = argus_core::tradecraft::AdmiraltyGrade::for_source_tag(&a.domain);
+                            vault.enqueue_intel(argus_vault::VaultIntelRecord {
+                                ts_utc: a.timestamp.timestamp(),
+                                kind: "ALERT".into(),
+                                source: a.domain.clone(),
+                                admiralty: grade.code().to_string(),
+                                entity_id: a.target_id.clone(),
+                                title: format!("[{}] {}", a.domain, a.message.chars().take(72).collect::<String>()),
+                                body: a.message.clone(),
+                                lat: None,
+                                lon: None,
+                                dedup_key: Some(format!("alert:{}:{}", a.timestamp.timestamp(), a.message.chars().take(48).collect::<String>())),
+                            });
+                        }
+                        for n in st.news.iter().take(12) {
+                            let grade = argus_core::tradecraft::AdmiraltyGrade::for_source_tag(&n.source);
+                            vault.enqueue_intel(argus_vault::VaultIntelRecord {
+                                ts_utc: n.published.timestamp(),
+                                kind: "NEWS".into(),
+                                source: n.source.clone(),
+                                admiralty: grade.code().to_string(),
+                                entity_id: None,
+                                title: n.title.clone(),
+                                body: format!("{} ({})", n.title, n.link),
+                                lat: None,
+                                lon: None,
+                                dedup_key: Some(format!("news:{}", n.link)),
+                            });
+                        }
+                        let vs = vault.stats();
+                        st.vault_stats_summary = format!(
+                            "{}KB │ {} iz │ {} kayit │ {} vaka",
+                            vs.db_size_bytes / 1024,
+                            vs.track_rows,
+                            vs.intel_rows,
+                            vs.case_rows
+                        );
+                    }
                 }
 
                 // T-Dossier açıldıysa anında, Inspector'da seçili uçak sabit kaldıysa 350ms sonra fotoğraf + rota çek (T-1: domain 56 dahil)
@@ -127,8 +219,22 @@ impl App {
                     }
                 }
             }
+            if let Some((batch, desktop_on, webhook)) = pending_notif_dispatch {
+                self.audio.play(SoundEffect::Alert);
+                Self::dispatch_notifications(batch, desktop_on, webhook);
+            }
 
-            if needs_redraw || last_redraw.elapsed() >= Duration::from_millis(500) {
+            // Akilli Yenileme Birlestirme (Redraw Coalescing):
+            // - Kullanici girdisi (needs_redraw) -> aninda ciz (0 ms gecikme)
+            // - Canli veri akisi (data_dirty)    -> Radyo aciksa 200 ms, degilse 500 ms (2 Hz)
+            // - Bosta saat guncellemesi          -> 1000 ms (1 Hz)
+            let since = last_redraw.elapsed();
+            let should_draw = needs_redraw
+                || (data_dirty && since >= Duration::from_millis(if radio_active { 200 } else { 500 }))
+                || (cockpit_active && since >= Duration::from_millis(250))
+                || since >= Duration::from_millis(1000);
+
+            if should_draw {
                 let clear_before_draw = {
                     let mut st = self.state.write();
                     std::mem::take(&mut st.force_terminal_clear)
@@ -141,11 +247,17 @@ impl App {
                     render_main_ui(frame, &mut lock, &mut self.photo_ctx);
                 })?;
                 needs_redraw = self.state.read().force_terminal_clear;
+                data_dirty = false;
                 last_redraw = Instant::now();
             }
 
             // Ilk olayi kisa sure bekle, ardindan birikmis tum olaylari tek seferde bosalt (0 gecikme)
-            if event::poll(poll_wait)? {
+            let wait = if needs_redraw {
+                Duration::from_millis(8)
+            } else {
+                poll_wait
+            };
+            if event::poll(wait)? {
                 loop {
                     match event::read()? {
                         Event::Key(key) if key.kind == KeyEventKind::Press => {

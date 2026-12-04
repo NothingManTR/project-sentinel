@@ -68,13 +68,52 @@ pub enum HitTarget {
     RulerSetPinB,
     RulerCycleRing,
     RulerClear,
+    CycleSensorOptics,
+    CycleNearbyRadius,
+    SelectNearbyContact(usize),
+    ToggleCockpit,
+    ToggleDrawMode,
+    SelectDrawTool(u8),
+    FinishDraw,
+    ExportGeoJson,
+    AnalystBarOpen,
+    SigintSubTab(usize),
+    SelectWorldRadio(usize),
+    WorldRadioStep(i32),
+    CycleDashboardLayout,
+    DashboardDockTab(usize),
+    ToggleGraphView,
+    GraphEdgeRow(usize),
+    GraphHopToggle,
+    GraphExportStix,
+    OsintCiiCountry(usize),
+    CyberPivotTrigger,
+    CaseAddSelected,
+    CaseExport,
+    ToggleNavRail,
+    VaultSearchOpen,
+    VaultHitRow(usize),
+    WorkbenchCaseRow(usize),
+    WorkbenchAchCell(usize, usize),
+    WorkbenchNewCase,
+    WorkbenchExportIcd203,
+    WorkbenchCycleAdmiraltySource,
+    WorkbenchCycleAdmiraltyInfo,
+    SystemOpsFeedRow(usize),
+    SystemOpsTogglePause,
+    SystemOpsRefreshFeed,
+    SystemOpsRefreshAll,
+    OverpassScanTrigger,
+    GleifLookupTrigger,
+    KiwiDfScanTrigger,
+    CalcSubTab(usize),
+    ToggleLanguage,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct HitTester {
     regions: Vec<(Rect, HitTarget)>,
     pub is_dragging: bool,
-    pub drag_start: Option<(u16, u16)>,
     pub last_drag: Option<(u16, u16)>,
 }
 
@@ -83,7 +122,6 @@ impl HitTester {
         Self {
             regions: Vec::with_capacity(64),
             is_dragging: false,
-            drag_start: None,
             last_drag: None,
         }
     }
@@ -101,7 +139,11 @@ impl HitTester {
     pub fn hit_test(&self, col: u16, row: u16) -> Option<HitTarget> {
         // En son eklenen (üst katman / popup) önce kontrol edilir
         for (area, target) in self.regions.iter().rev() {
-            if col >= area.x && col < area.x + area.width && row >= area.y && row < area.y + area.height {
+            if col >= area.x
+                && col < area.x.saturating_add(area.width)
+                && row >= area.y
+                && row < area.y.saturating_add(area.height)
+            {
                 return Some(*target);
             }
         }
@@ -110,14 +152,13 @@ impl HitTester {
 
     pub fn on_drag_start(&mut self, col: u16, row: u16) {
         self.is_dragging = true;
-        self.drag_start = Some((col, row));
         self.last_drag = Some((col, row));
     }
 
     pub fn on_drag_update(&mut self, col: u16, row: u16) -> (i16, i16) {
         if let Some((last_c, last_r)) = self.last_drag {
-            let dx = col as i16 - last_c as i16;
-            let dy = row as i16 - last_r as i16;
+            let dx = (col as i32 - last_c as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            let dy = (row as i32 - last_r as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
             self.last_drag = Some((col, row));
             (dx, dy)
         } else {
@@ -128,7 +169,6 @@ impl HitTester {
 
     pub fn on_drag_end(&mut self) {
         self.is_dragging = false;
-        self.drag_start = None;
         self.last_drag = None;
     }
 }
@@ -174,5 +214,17 @@ mod tests {
         assert_eq!(ht.hit_test(25, 8), Some(HitTarget::TableRow(20, 0)));
         // Clicking second data row at y=9 hits TableRow(20, 1)
         assert_eq!(ht.hit_test(25, 9), Some(HitTarget::TableRow(20, 1)));
+
+        // Overflow-safe Rect near u16::MAX
+        ht.register(
+            Rect {
+                x: u16::MAX - 2,
+                y: u16::MAX - 2,
+                width: 10,
+                height: 10,
+            },
+            HitTarget::MapCanvas,
+        );
+        assert_eq!(ht.hit_test(u16::MAX - 1, u16::MAX - 1), Some(HitTarget::MapCanvas));
     }
 }

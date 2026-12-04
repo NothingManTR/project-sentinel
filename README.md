@@ -1,249 +1,288 @@
 <div align="center">
 
-# Project Sentinel (`argus-osint`)
+# Project Sentinel v2 (`argus-osint`)
 
-**Gerçek Zamanlı Çoklu Disiplinli C4ISR OSINT, SIGINT & Taktik Durumsal Farkındalık İstasyonu**
+**Real-Time Multi-Discipline C4ISR OSINT, SIGINT & Tactical Situational Awareness Workstation**
+
+**English** | [Türkçe (README.tr.md)](README.tr.md)
 
 [![Rust CI](https://github.com/NothingManTR/project-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/NothingManTR/project-sentinel/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust)
 ![TUI](https://img.shields.io/badge/TUI-ratatui%20v0.29-1f6feb)
-![Runtime](https://img.shields.io/badge/Async-tokio-0f766e)
+![Vault](https://img.shields.io/badge/Vault-SQLite%20WAL%20%2B%20FTS5-0f766e)
+![MCP](https://img.shields.io/badge/MCP%20v2-18%20Tools-7c3aed)
+![Languages](https://img.shields.io/badge/UI%20Lang-EN%20%2F%20TR-2563eb)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-*ADS-B Hava Radarı • AIS Deniz Trafiği • KiwiSDR HF Radyo & DFT Şelalesi • CelesTrak SGP4 Uydular • USGS/Kandilli/EMSC Sismik • NASA FIRMS Termal • Safecast CBRN • CISA/IODA/Shodan Siber • K-1 Denizaltı Kabloları • K-4 Çapraz Alan Füzyonu • Canlı OSINT DEFCON • Yerleşik Gemini AI SITREP*
+*Global ADS-B • Live AIS & 6-Strait Gatekeeper • KiwiSDR HF Audio, DFT Waterfall & Multi-RX DF/TDoA • CelesTrak SGP4 & SatNOGS TX • Gotham Ontology Link Graph • NATO Admiralty (A1–F6) & ACH Workbench • SQLite FTS5 Vault • OSM Overpass Tactical POI • GLEIF LEI Corporate Ownership • SunCalc Chronolocation • 32-Country CII • 18-Tool MCP Server*
 
 </div>
 
 ---
 
-**Project Sentinel (`argus-osint`)**, Rust (`ratatui v0.29` + `tokio`) ile geliştirilmiş terminal tabanlı (ve eşzamanlı yerel Web Harita sunucusuna sahip) bütünleşik bir **C4ISR Durumsal Farkındalık ve Açık Kaynak İstihbarat (OSINT / SIGINT)** konsoludur.
+**Project Sentinel v2 (`argus-osint`)** is a single-binary, Rust-powered (`ratatui v0.29` + `tokio` + embedded `SQLite WAL/FTS5`) **C4ISR Open-Source & Signals Intelligence workstation** built for the terminal — paired with a local bidirectional Leaflet Web Map and an embedded **18-tool MCP JSON-RPC 2.0 server** for AI agents.
 
-> **Sıfır Sentetik Veri Prensibi:** Sistemde yapay hedef, sahte log veya simülasyon üretilmez. Tüm telemetri doğrudan kamuya açık küresel veri akışlarından, WebSocket yayınlarından, gerçek `KiwiSDR` kısa dalga alıcılarından ve opsiyonel resmi API anahtarlarından beslenir.
-
----
-
-## İçindekiler
-
-- [Ekran Görüntüleri](#ekran-görüntüleri)
-- [Öne Çıkan Yetenekler (8 İstihbarat Disiplini + AI + Füzyon)](#öne-çıkan-yetenekler)
-- [Çalışma Alanı Mimarisi (`Workspace`)](#çalışma-alanı-mimarisi)
-- [Veri Kaynakları ve API Gereksinimleri](#veri-kaynakları-ve-api-gereksinimleri)
-- [Kurulum, Yapılandırma ve Çalıştırma](#kurulum-yapılandırma-ve-çalıştırma)
-- [Klavye, Fare ve Harita Katmanı Kontrolleri](#klavye-fare-ve-harita-katmanı-kontrolleri)
-- [Testler ve Doğrulama](#testler-ve-doğrulama)
-- [Lisans](#lisans)
+> **Zero Synthetic Data Principle:** Project Sentinel never fabricates tracks, alerts, or telemetry. Every aircraft, vessel, satellite pass, radio waterfall frame, conflict record, corporate LEI filing, and seismic event is ingested live from public zero-key feeds, WebSockets, or optional user-supplied API keys — and persists locally in a zero-dependency SQLite Vault with no Docker or external database required.
 
 ---
 
-## Ekran Görüntüleri
+## Table of Contents
 
-### 1. Komuta Merkezi (`F1`)
-> 3 sütunlu operasyon kokpiti: Natural Earth haritası + yakınlık radarı, canlı HFGCS EAM / SGP4 / USGS / OSINT / CISA akışları, OSINT `DEFCON` rozeti, seçili hedef teknik denetçisi ve terminal içi canlı uçak fotoğrafı (`Sixel` / `Halfblocks`).
+- [Screenshots](#screenshots)
+- [What's New in Sentinel v2 ("AEGIS / Gotham")](#whats-new-in-sentinel-v2-aegis--gotham)
+- [Capabilities by Intelligence Discipline](#capabilities-by-intelligence-discipline)
+- [4-Crate Workspace Architecture](#4-crate-workspace-architecture)
+- [Data Sources & API Key Matrix](#data-sources--api-key-matrix)
+- [Installation, Configuration & Quickstart](#installation-configuration--quickstart)
+- [Embedded MCP Server v2 (18 AI Agent Tools)](#embedded-mcp-server-v2-18-ai-agent-tools)
+- [Keyboard & Mouse Command Reference](#keyboard--mouse-command-reference)
+- [Testing & Diagnostics](#testing--diagnostics)
+- [License](#license)
 
-![Komuta Merkezi](docs/screenshots/01-komuta-merkezi.png)
+---
 
-### 2. Küresel Vektör & Raster Harita (`F2`)
-> Resmî **Natural Earth** `1:50m` küresel kıyılar, ülke sınırları ve göller + `1:10m` bölgesel detaylar + `720x360` kara/deniz maskesi üzerinde K-1 denizaltı fiber kabloları (`[ :Kablo]`), 300 KiwiSDR alıcısı (`[ :SDR]`), platform şekilli uçaklar (`P`) ve K-4 füzyon kümeleri (`[x:Fuz]`).
+## Screenshots
 
-![Kuresel Harita](docs/screenshots/02-kuresel-harita.png)
+### 1. Command Deck (`F1`)
+> Multi-pane Gotham operations deck featuring the Natural Earth / Raster hero map, unified bottom intel dock, live OSINT DEFCON & 32-country CII telemetry, persistent entity inspector, and inline terminal aircraft photos (`Sixel` / `Halfblocks`).
 
-### 3. Küresel & CENTCOM Hava Sahası Radarı (`F3`)
-> Çok kaynaklı ADS-B (`opendata.adsb.fi`, `api.adsb.lol`, 20 bölgeli küresel mozaik + `OpenSky`), AOR sınıflandırması (`CENTCOM`, `TR/EUCOM`, `AFRICOM`, `INDOPACOM`, `NORTHCOM`, `SOUTHCOM`), askeri/ISR sezgisel tespiti, GPS jamming (`NIC < 5`) ve mini-harita korelasyonu.
+![Command Deck](docs/screenshots/01-komuta-merkezi.png)
 
-![Hava Radari](docs/screenshots/03-hava-radari-kuresel.png)
+### 2. Global Vector & Raster GEOINT Map (`F2`)
+> Official **Natural Earth** `1:50m` global coastlines/borders/lakes + `1:10m` regional detail + `720x360` land mask with 21 toggleable tactical layers: subsea fiber cables, 300 KiwiSDR nodes, platform-shaped aircraft (`ArgusTactical` vector font), OSM Overpass tactical POIs, `[DF-FIX]` uncertainty rings, GNSS integrity grid, and K-4 fusion clusters.
 
-### 4. Gerçek Zamanlı KiwiSDR HF Radyo & DFT Spektrum Şelalesi (`F5`)
-> `rx.linkfanel.net` üzerinden 300 canlı `0–30 MHz` KiwiSDR alıcısı, `/SND` WebSocket canlı PCM ses akışı, 60-bin Ayrık Fourier Dönüşümü (DFT) şelalesi, opsiyonel Bant Tarayıcı (`T`), VOX Oto-WAV (`X`), ITU CW Morze Çözücü (`C`) ve `eam.watch` HFGCS EAM akışı.
+![Global Map](docs/screenshots/02-kuresel-harita.png)
+
+### 3. Global & CENTCOM ADS-B Airspace Radar (`F3`)
+> Multi-source ADS-B (`opendata.adsb.fi`, `api.adsb.lol`, 20-sector global mosaic + `OpenSky` + optional local `dump1090`), AOR filtering (`CENTCOM`, `TR/EUCOM`, `AFRICOM`, `INDOPACOM`, `NORTHCOM`, `SOUTHCOM`), military/tanker/ISR heuristics, AAR tanker pairing, emergency squawks (`7500/7600/7700`), and GNSS degradation (`NIC/NACp`).
+
+![Air Radar](docs/screenshots/03-hava-radari-kuresel.png)
+
+### 4. Live KiwiSDR HF Audio, DFT Waterfall & DF/TDoA (`F5`)
+> 300 live public `0–30 MHz` KiwiSDR shortwave receivers (`rx.linkfanel.net`), real `/SND` WebSocket PCM audio playback, 60-bin DFT waterfall, optional Band Scanner (`T`), VOX Auto-WAV (`X`), ITU CW Morse Decoder (`C`), World Radio FM analog tuner (`W`), Multi-Receiver DF/RSSI triangulation (`[3]`), and verified `eam.watch` HFGCS EAM messages.
 
 ![SIGINT KiwiSDR](docs/screenshots/04-sigint-kiwisdr.png)
 
-### 5. CelesTrak SGP4 Uydu Polar Radar Skobu (`F8`)
-> CelesTrak GP TLE verilerinden anlık `sgp4` yörünge propagasyonu (`ISS`, `Tiangong`, `Göktürk`, `Türksat`, `NOAA`, `Starlink` vb.), Azimuth/Elevation polar radar skobu, 90 dakikalık yer izi ve AOS/LOS geçiş sayacı.
+### 5. CelesTrak SGP4 Polar Radar & SatNOGS Transponders (`F8`)
+> Live `sgp4` orbital propagation from CelesTrak GP TLEs (`ISS`, `Tiangong`, `NOAA`, `Starlink`, EO/SAR recon catalogs), Azimuth/Elevation polar scope, 90-minute ground tracks, cloud-aware recon windows, live **SatNOGS** downlink/uplink transponders, Launch Library 2 rockets, and NASA Deep Space Network 70m dish links.
 
-![Uydu Polar Skobu](docs/screenshots/05-uydu-polar-skobu.png)
-
----
-
-## Öne Çıkan Yetenekler
-
-### Genel Komuta, OSINT DEFCON & Yapay Zeka (`Gemini AI SITREP`)
-- **Canlı OSINT DEFCON Rozeti:** Üst banttaki statik etiket yerine `defconlevel.com` ve `pizzint.watch` üzerinden gerçek zamanlı **DEFCON 1..5** durumu gösterilir; rozete tıklanınca `CENTCOM`, `EUCOM`, `INDOPACOM`, `AFRICOM` gibi komutanlık bazlı kırılım açılır.
-- **Yerleşik Gemini AI Taktik Durum Raporu (`[AI:SITREP]` / `Shift+A` / `Ctrl+A`):** Tüm aktif sensörlerden toplanan canlı telemetriyi (`DEFCON`, `Watchlist` & Alarmlar, seçili hedef + A-2 rota bilgisi, AOR dağılımı + Acil Squawk + en yakın/anomalili `25` askeri uçuş, `15` deniz hedefi, GPS-JAM bölgeleri, parkur anomalileri, K-4 füzyon kümeleri, ufuk üstü ve yakın geçişli `15` SGP4 uydu, KiwiSDR + DSP tarama/CW + `10` HFGCS EAM, `12` deprem, NASA FIRMS VIIRS `15` sıcak nokta, Safecast CBRN, NOAA uzay havası, OpenWeatherMap istasyon/bölge hava durumu, CISA KEV / IODA / Shodan, ACLED çatışma ve `15` OSINT haber) tek bir yapılandırılmış bağlamda Gemini Interactions API'ye (`v1beta/interactions`) göndererek Türkçe karar destek SITREP raporu üretir.
-  - Varsayılan model `gemini-3.8-flash` olup, sunucu yoğunluğu veya kısıt (`HTTP 503 / 429 / 404`) durumunda otomatik olarak `gemini-3.6-flash` → `gemini-3.5-flash-lite` → `gemini-flash-lite-latest` yedek zincirine geçer ve `[ E: Not Defterine Aktar ]` ile raporu doğrudan taktik not defterine kaydeder.
-- **Taktik Markdown Dışa Aktarım (`Ctrl+E` / `[Rapor]`):** Anlık tüm konsol durumunu `sentinel_report_*.md` dosyasına kaydeder.
-
-### Coğrafi İstihbarat & Çapraz Alan Füzyonu (`GEOINT` — `F2` & Web Harita)
-- **Çift Motorlu Harita:** Terminal içinde `HalfBlockTerrain`, `HalfBlockDarkTile`, `HalfBlockSatellite` (`topo_tiles.bin`, `dark_tiles.bin`, `sat_tiles.bin`) ve `BrailleVector` (`Natural Earth 1:50m & 1:10m`) modları (`V` ile geçiş) + tarayıcıda `http://127.0.0.1:8090` adresinde canlı **Canvas Leaflet Web Haritası** (`W`).
-- **K-1 Denizaltı Fiber Kabloları (`[ :Kablo]`):** TeleGeography (`submarinecablemap.com`) küresel denizaltı fiber kablo omurgaları hem TUI haritasında hem de Web Haritada (`/api/cables`) çizilir.
-- **K-4 Çapraz Alan Füzyonu & Anomali Motoru (`[x:Fuz]`):** Hedef iz geçmişinden askeri dairesel `ORBIT / REFUEL-CAP` yörüngelerini ve AIS `LOITERING` / `>65kt` anomalilerini otomatik tespit eder; mekânsal olarak örtüşen farklı istihbarat alanlarını (`AIR + SEA + GEO + FIRMS + JAM`) puanlı `FusionCluster` kriz kümelerinde birleştirir.
-- **Platform Şekli Modu (`P` / `[ :Sekil]`):** Uçakları çağrı adı metni yerine platform sınıfı/gövde tipine göre geometrik sembollerle (`▲` Jet/Savaş, `✦` ISR/AWACS, `◈` Tanker/Kargo, `❖` Helikopter, `◆` Geniş Gövde, `▴▸▾◂` Dar Gövde, `▫` Hafif) gösterir.
-
-### Hava & Deniz İstihbaratı (`AIRINT` `F3` & `SEAINT` `F4`)
-- **Çok Kaynaklı Küresel ADS-B:** `opendata.adsb.fi`, `api.adsb.lol`, `opensky` ve küresel 20-bölge mozaiği; otomatik AOR sınıflandırması, askeri/tanker/ISR tespiti, Acil Squawk (`7500/7600/7700`) alarmları ve GPS Jamming (`NIC < 5`) çıkarımı.
-- **A-2 Uçuş Rotası & Büyük Daire Yayı:** Seçili uçak için opsiyonel `FlightAware AeroAPI` veya anahtarsız ücretsiz `hexdb.io` üzerinden kalkış/varış havalimanı ve ETA sorgulanır; TUI haritası üzerinde kalkış → uçak → varış büyük daire yayı çizilir.
-- **Canlı Uçak Fotoğrafı (`Inspector` & `T-Dossier`):** `Planespotters.net` + `hexdb.io` tescil/gövde bilgileri `ratatui-image` ile doğrudan terminal içinde (`Sixel` / `Halfblocks`) görüntülenir.
-- **AIS Deniz Trafiği (`F4`):** `AISStream` WebSocket (`10.000` gemi kapasitesi), MID bayrak devleti çözümlemesi, harp/sahil güvenlik ayrımı ve Türk Boğazları / Süveyş / Babülmendep / Hürmüz stratejik geçit alarmları.
-
-### Sinyal İstihbaratı (`SIGINT` — `F5`)
-- **Canlı KiwiSDR WebSocket (`/SND`) Ses & DFT Şelalesi:** 300 açık KiwiSDR kısa dalga alıcısı (`0–30 MHz`), `USB`/`LSB`/`AM`/`CW` modları (`U`), serbest kHz girişi (`F`), oto-devreye giren alıcı kilidi (`L`), canlı `.wav` kayıt (`V`), `S-Meter` dBm + medyan tabanlı SNR dB ölçümü.
-- **MEGA-C Opsiyonel DSP Modülleri (Varsayılan Kapalı):**
-  - `T`: **Otonom HF Bant Tarayıcı** (belirlenen kritik frekansları SNR eşiğiyle tarar ve yakalanan yayınları listeler)
-  - `X`: **VOX Oto-WAV Kaydedici** (aktif ses/sinyal tespitinde `recordings/vox_*.wav` altına otomatik kayıt)
-  - `C`: **600 Hz Çoklu-Bin Goertzel CW Morze Çözücü** (`5–40 WPM` dinamik hız kestirimli ITU Morze kod çözümü)
-- **Haritada 300 SDR Alıcısı (`[ :SDR]`):** Harita üzerinde `&` simgelerine tek tıkla doğrudan alıcı değiştirme.
-
-### Uydu, Jeofizik, Siber ve Donatılar (`F6`–`F11`)
-- **OSINT (`F6`) & Siber (`F7`):** Küresel kriz RSS akışları, CISA KEV aktif istismar kataloğu, IODA BGP/İnternet kesintileri ve `Shodan` / `InternetDB` hızlı IP/port/CVE keşfi.
-- **SATINT (`F8`):** CelesTrak TLE + SGP4 yörünge hesaplayıcı, polar skop ve yörünge izi.
-- **MASINT (`F9`):**
-  1. **Sismik (`USGS`, `Kandilli`, `EMSC`):** Canlı küresel ve Türkiye odaklı deprem ağı.
-  2. **Termal (`NASA FIRMS`):** `VIIRS_NOAA20_NRT` öncelikli (+ `VIIRS_SNPP_NRT` yedekli) Doğu Akdeniz, Türkiye, Karadeniz, Kafkaslar ve Orta Doğu sıcak nokta akışı.
-  3. **CBRN & Hava (`Safecast`, `NOAA SWPC`, `A-3 OpenWeatherMap`):** Çevresel radyasyon ölçümleri, Kp/G-fırtına/X-Ray uzay havası ve `[ :Meteo]` harita katmanı.
-- **Taktik Donatılar (`F10`–`F11`):** `notes.txt` kalıcı taktik not defteri (`F10`) ve havacılık/deniz/radyo birim çeviricili hesap makinesi (`F11`).
+![Satellite Polar Scope](docs/screenshots/05-uydu-polar-skobu.png)
 
 ---
 
-## Çalışma Alanı Mimarisi
+## What's New in Sentinel v2 ("AEGIS / Gotham")
 
-```text
-argus-osint/
-├── crates/
-│   ├── argus-core/       # Ortak veri modelleri, AppState, RingBuffer, config, K-4 füzyon & anomali motoru
-│   ├── argus-ingest/     # Asenkron veri toplayıcılar (ADS-B, AIS, KiwiSDR/DSP, SGP4, DEFCON, K-1/A-2/A-3, Gemini)
-│   └── argus-tui/        # Ratatui C4ISR TUI görünümleri (F1-F11), Natural Earth harita, Inspector/Dossier, Axum Web Harita
-├── docs/screenshots/     # Güncel TUI ekran görüntüleri
-├── config.example.toml   # Örnek yapılandırma şablonu
-└── Cargo.toml            # Workspace bağımlılık tanımları
+| Pillar | Highlights |
+| :--- | :--- |
+| **Gotham Shell v2 & Bilingual UI** | Replaced cramped top tabs with a **Collapsible Left Icon+Label Navigation Rail** (`Ctrl+N`, 17-col / 5-col / hidden), a clean **2-row Gotham HUD**, **3 Dashboard layouts** (`Alt+L`), **6 real-time Sensor Optics** (`Graphite`, `NVG`, `FLIR Ironbow`, `CRT Amber`, `Noir`, `Omarchy Live` via `T` / `Alt+1-6`), and full **English / Turkish** switching (`--lang en`, `ARGUS_LANG=en`, `[ui] language = "en"`, or live `Alt+G` / `[EN]` HUD pill). |
+| **Embedded SQLite Vault (`argus-vault`)** | Zero-server `SQLite WAL + FTS5` intelligence database (`~/.local/share/argus-osint/sentinel_vault.db`) with dedicated non-blocking batch writer (`argus-vault-writer`), 7-day rolling track history, instant FTS5 full-text search modal (`Ctrl+G`), and persistent cases/ontology across sessions. |
+| **NATO / CIA / ICD 203 Workbench** | Dedicated **Analysis & Case Workbench** (`Ctrl+W`): automatic **NATO STANAG 2511 Admiralty grading (`A1–F6`)**, interactive **ACH (Analysis of Competing Hypotheses)** inconsistency matrix, **ICD 203 WEP** probability scoring, and Markdown + STIX 2.1 case export. |
+| **Gotham Ontology & Link Graph** | Interactive 1-hop / 2-hop ego-graph (`L`) linking aircraft, vessels, military bases, cyber pivots, sanctions matches, OSM POIs, and GLEIF organizations with source provenance, plus **STIX 2.1** and **GraphML** export. |
+| **4 New Zero-Key Intel Modules** | **SatNOGS** live satellite transmitters (`F8`), **Multi-Receiver KiwiSDR DF/RSSI Triangulation** (`F5` → `[3]`), **OSM Overpass Tactical POI Scanner** (`F2`), **GLEIF LEI Corporate & Ship-Owner Resolution** (`F7`), and **Bellingcat SunCalc Solar/Shadow Chronolocation** (`F11` → `[2]`). |
+| **Live Sensor Ops Center (`F12`)** | Real-time feed supervisor with automatic **Circuit Breaker** (`30s → 60s → 180s → 300s` backoff), per-feed latency sparklines, live `Pause/Resume` (`Space`), `Refresh Now` (`R`), `Refresh All` (`A`), AIP Playbook rules, and Pattern-of-Life (PoL) anomaly dashboard. |
+
+---
+
+## Capabilities by Intelligence Discipline
+
+### Command, Analytics & AI (`F1`, `Ctrl+W`, `L`, `Shift+A`)
+- **Analyst Query Bar (`:`):** Sub-millisecond structured queries directly over live telemetry (`alt>40000 mil`, `near:Incirlik 300km`, `sat:ISS pass`, `class:tanker`, `count:flights`, `geo:41.0,28.9`) with freshness reporting and camera fly-to.
+- **Nearby Contacts Radar Ring (`Y`):** Dynamic `25–1000 km` multi-domain proximity ring around map center or selected target.
+- **Autonomous Analytics:** Pattern-of-Life (`PoL`) hourly military base surge Z-score detection & convoy/co-traveler correlation, **OpenSanctions / OFAC SDN** live vessel & aircraft screening, **32-Country 7-Stream CII** (Country Instability Index), and declarative **AIP Playbooks** (`~/.config/argus-osint/playbooks.toml`).
+- **AI Strategic Analyst (`Shift+A` / `Ctrl+A`):** Supports **Google Gemini** (`gemini-3.8-flash` with automatic fallback chain) and air-gapped **local Ollama** across 6 modes (Global Flashpoint, Selected Target, Regional Crisis, Custom Prompt, Red-Cell OPFOR, Delta Analysis) using **ICD 203 WEP** & **NATO A1–F6** tradecraft prompts plus multi-turn follow-up (`F`).
+
+### GEOINT, AIRINT, SEAINT & Cockpit (`F2`, `F3`, `F4`, `K`, `X`)
+- **Dual Map Engine:** 4 terminal render modes (`HalfBlockTerrain`, `HalfBlockDarkTile`, `HalfBlockSatellite`, `BrailleVector` via `V`) + bidirectional **Leaflet Web Map** at `http://127.0.0.1:8090` (`Shift+W`).
+- **Tactical Whiteboard (`X`):** Draw persistent Pins, Routes, and **Geofence Polygons** with live breach alerts, exported to **GeoJSON** & **KML** (`G`).
+- **DVR Timeline Replay:** Automatic rolling JSONL snapshot recording (`recordings/`), rewind (`-5m`/`-15m`), playback (`1x/5x/10x`), and daily target route trails.
+- **Maritime Intelligence (`F4`):** Live AIS (`10,000` vessels), MID flag decoding, **6-Strait Gatekeeper** counters (Istanbul, Canakkale, Hormuz, Bab el-Mandeb, Suez, Gibraltar), **Dark-Ship** dead-reckoning predictions, STS transfer alerts, and NGA MSI NAVAREA/ASAM warnings.
+- **Terminal Cockpit (`K`):** Live PFD artificial horizon, airspeed/altitude tapes, heading compass, and 50 NM TCAS traffic scope locked to any tracked aircraft.
+
+### SIGINT, SATINT, OSINT, CYBERINT & MASINT (`F5`–`F11`)
+- **SIGINT (`F5`):** 300 live KiwiSDR receivers (`/SND` PCM audio + DFT waterfall + Scanner/VOX/CW), Radio Browser **World Radio FM/News** analog tuner (`[2]`), **Multi-Receiver DF/TDoA Locator** (`[3]`), Reverse Beacon Network HF propagation spots, and `eam.watch` HFGCS EAM feed.
+- **OSINT (`F6`):** Global crisis RSS feeds, GDELT kinetic conflict feed, EVI escalation velocity index, 32-country CII dashboard, and Polymarket geopolitical odds.
+- **CYBERINT (`F7`):** Shodan / InternetDB + RIPE BGP + 16-port live TCP banner recon, 0-key recursive **Cyber Graph Pivot** (`Ctrl+P`: RDAP + DoH DNS + RIPEstat + URLhaus), **GLEIF LEI** corporate ownership lookup, CISA KEV, IODA outages, RIPE RIS Live BGP anomalies, and OONI censorship telemetry.
+- **SATINT (`F8`):** CelesTrak SGP4 polar radar, recon satellite pass windows, **SatNOGS** live transponders, Launch Library 2 launches, and NASA DSN links.
+- **MASINT (`F9`):** USGS/Kandilli/EMSC seismic network (with shallow blast detection), NASA FIRMS VIIRS thermal hotspots, WFIGS fire perimeters, NOAA cyclones, GDACS/EONET hazards, Safecast CBRN radiation, NOAA SWPC space weather, AviationWeather METAR, and NOTAM/SIGMET warnings.
+- **Tactical Utilities (`F10`–`F11`):** Persistent Markdown/HTML Briefing Archive & Notepad (`F10`), Aviation/Maritime/RF Unit Converter Calculator (`F11` → `[1]`), and **Bellingcat SunCalc Solar/Shadow Chronolocation** (`F11` → `[2]`).
+
+---
+
+## 4-Crate Workspace Architecture
+
+```mermaid
+flowchart TB
+    subgraph Ingest["crates/argus-ingest (38+ Live Feeds & Supervisor)"]
+        SUP["Feed Supervisor\n(Circuit Breaker + Pause/Resume + Refresh)"]
+        FEEDS["ADS-B · AIS · KiwiSDR/DF · SatNOGS · SGP4\nGDELT · CISA · IODA · RIS Live · OONI\nOSM Overpass · GLEIF LEI · OpenSanctions · Gemini/Ollama"]
+        SUP --> FEEDS
+    end
+
+    subgraph Vault["crates/argus-vault (Embedded SQLite WAL + FTS5)"]
+        DB["sentinel_vault.db\n• track_history (7d rolling)\n• intel_records + intel_fts (FTS5)\n• cases_store & ontology_store"]
+    end
+
+    subgraph Core["crates/argus-core (Domain Engine & Tradecraft)"]
+        CORE["AppState · i18n (EN/TR) · tradecraft.rs (A1-F6 / ACH / ICD 203 / SunCalc)\nontology.rs · cii.rs · pol.rs · playbooks.rs · fusion.rs · whiteboard.rs"]
+    end
+
+    subgraph TUI["crates/argus-tui (Gotham Shell v2, Web Map & MCP v2)"]
+        UI["Collapsible NavRail + 2-Row HUD + 15 Views\nLocal Leaflet Web Map (:8090) + 18-Tool MCP Server (--mcp)"]
+    end
+
+    Ingest --> Core
+    Core <--> Vault
+    TUI <--> Core
+    TUI <--> Vault
 ```
 
-| Crate | Başlıca Modüller |
+| Crate | Responsibility |
 | :--- | :--- |
-| **`argus-core`** | `config.rs`, `fusion.rs`, `geo.rs`, `mouse.rs`, `state.rs`, `theme.rs`, `types.rs` |
-| **`argus-ingest`** | `opensky.rs`, `aisstream.rs`, `kiwisdr.rs`, `sigint_dsp.rs`, `eam_sigint.rs`, `celestrak.rs`, `usgs_seismic.rs`, `nasa_firms.rs`, `safecast_radiation.rs`, `noaa_space.rs`, `weather_owm.rs`, `subsea_cables.rs`, `airspace_warnings.rs`, `flight_schedule.rs`, `aircraft_photo.rs`, `defcon_osint.rs`, `news_wire.rs`, `cisa_kev.rs`, `ioda_outages.rs`, `shodan.rs`, `acled.rs`, `gemini_intel.rs` |
-| **`argus-tui`** | `app.rs`, `ui.rs`, `web_map.rs`, `views/{dashboard,geoint,air_tracks,sea_tracks,sigint,osint,cyberint,satint,masint,notepad,calculator}.rs`, `widgets/{p100_map,inspector,dialog,table,shodan_panel}.rs` |
+| `crates/argus-core` | Core telemetry models, `AppState`, `i18n` (`EN`/`TR`), NATO Admiralty / ACH / ICD 203 / SunCalc (`tradecraft.rs`), `TacticalOntology`, 32-country CII, Pattern-of-Life, AIP Playbooks, K-4 fusion, DVR, and Whiteboard. |
+| `crates/argus-vault` | Embedded `rusqlite` (bundled SQLite) WAL + FTS5 intelligence vault with asynchronous batch writer (`argus-vault-writer`) and instant full-text / track-history query APIs. |
+| `crates/argus-ingest` | 38+ async ingestion clients, smart Feed Supervisor with Circuit Breaker, KiwiSDR `/SND` PCM + DSP (Scanner/VOX/CW) + Multi-RX DF, SatNOGS, OSM Overpass, GLEIF LEI, Cyber Pivot, OpenSanctions, and Gemini/Ollama AI. |
+| `crates/argus-tui` | Ratatui Gotham Shell v2, responsive left NavRail, 15 full workspaces, Natural Earth/Raster map engine, custom vector font generator (`argus-fontgen`), Rodio audio engine, Axum Web Map, `--doctor`, and 18-tool `--mcp` server. |
 
 ---
 
-## Veri Kaynakları ve API Gereksinimleri
+## Data Sources & API Key Matrix
 
-Proje **hiçbir API anahtarı olmadan da** ana istihbarat modüllerinin büyük bölümüyle tam çalışır; opsiyonel anahtarlar ek veri katmanlarını ve AI analizini açar.
+**30+ intelligence feeds work immediately with zero API keys.** Optional keys unlock additional depth:
 
-### Anahtarsız Çalışan Canlı Kaynaklar
-| Disiplin | Kaynak | Kapsam |
-| :--- | :--- | :--- |
-| **AIRINT** | `opendata.adsb.fi`, `api.adsb.lol`, `OpenSky`, `hexdb.io`, `Planespotters.net` | Küresel ADS-B uçuşlar, AOR sınıflandırması, uçak rotası özeti & fotoğraf |
-| **SIGINT** | `rx.linkfanel.net` (`KiwiSDR` 300 alıcı), `eam.watch` | Canlı 0–30 MHz WebSocket ses/şelale, EAM & SKYKING mesajları |
-| **SATINT** | `CelesTrak` GP TLE, `live.ariss.org`, `amsat.org` | `sgp4` anlık uydu yörüngeleri ve geçiş tahminleri (`40` uydu) |
-| **ÇATIŞMA** | `GDELT v2` 15-dk CAMEO (`lastupdate.txt`) | Anahtarsız canlı küresel silahlı çatışma/saldırı olayları (ACLED yedeği) |
-| **DEFCON / GEOINT** | `defconlevel.com`, `pizzint.watch`, `submarinecablemap.com` | Canlı OSINT DEFCON seviyesi & K-1 denizaltı fiber kablo haritası |
-| **MASINT** | `USGS`, `Kandilli`, `EMSC`, `Safecast`, `NOAA SWPC` | Canlı deprem ağı, radyasyon sensörleri ve güneş/uzay havası |
-| **CYBER / OSINT** | `CISA KEV`, `IODA`, `Shodan InternetDB`, Kriz RSS Akışları | Bilinen istismarlar, BGP kesintileri, temel IP sorgusu, haber akışı |
-
-### Opsiyonel API Anahtarları (`config.toml` & Ortam Değişkenleri)
-
-| Özellik | `config.toml` (`[api_keys]`) | Ortam Değişkeni | Nereden Alınır? |
-| :--- | :--- | :--- | :--- |
-| **Gemini AI SITREP** | `gemini_key`, `gemini_model` *(varsayılan: `gemini-3.8-flash`)* | `ARGUS_GEMINI_KEY` *(veya `GEMINI_API_KEY`)*, `ARGUS_GEMINI_MODEL` | https://aistudio.google.com/ (Ücretsiz katman mevcut) |
-| **NASA FIRMS VIIRS** | `nasa_firms_key` | `ARGUS_FIRMS_KEY` | https://firms.modaps.eosdis.nasa.gov/api/map_key/ (Ücretsiz) |
-| **OpenWeatherMap (A-3)** | `openweather_key` | `ARGUS_OPENWEATHER_KEY` | https://home.openweathermap.org/api_keys (Ücretsiz katman) |
-| **AISStream Deniz (SEAINT)** | `aisstream_key` | `ARGUS_AISSTREAM_KEY` | https://aisstream.io/ (Ücretsiz WebSocket anahtarı) |
-| **Shodan Tam Tarama** | `shodan_key` | `ARGUS_SHODAN_KEY` | https://account.shodan.io/ *(Anahtar yoksa InternetDB çalışır)* |
-| **FlightAware AeroAPI (A-2)** | `flightaware_key` | `ARGUS_FLIGHTAWARE_KEY` | https://www.flightaware.com/aeroapi/portal *(Yoksa `hexdb.io` çalışır)* |
-| **ACLED Çatışma Verisi** | `[acled]` → `email`, `password` | `ARGUS_ACLED_EMAIL`, `ARGUS_ACLED_PASSWORD` | https://developer.acleddata.com/ *(Yoksa/403'te `GDELT v2` çalışır)* |
+| Source / Capability | Key Required? | Notes |
+| :--- | :---: | :--- |
+| `adsb.fi` / `adsb.lol` / `OpenSky` ADS-B & GNSS Grid | **Zero-Key** | Global 20-sector coverage + military/ISR + GNSS NIC/NACp |
+| `CelesTrak` SGP4 + `SatNOGS` Transmitters + `LL2` + `NASA DSN` | **Zero-Key** | Live orbital propagation + 24h cached transponder DB |
+| `KiwiSDR` (300 HF RX) + `Multi-RX DF` + `World Radio` + `eam.watch` | **Zero-Key** | Live shortwave PCM audio, DFT waterfall & FM streams |
+| `OSM Overpass` POIs + `GLEIF LEI` + `OpenSanctions/OFAC` | **Zero-Key** | Tactical facilities, corporate/ship owners & sanctions |
+| `USGS` / `Kandilli` / `EMSC` / `GDACS` / `NOAA` / `WFIGS` / `METAR` | **Zero-Key** | Global seismic, disasters, cyclones, wildfires & weather |
+| `GDELT` Conflicts + `Crisis RSS` + `Polymarket` + `DeepStateMap` | **Zero-Key** | Conflict events, EVI/CII scoring, markets & frontlines |
+| `CISA KEV` / `IODA` / `RIPE RIS Live` / `OONI` / `InternetDB` / `URLhaus` | **Zero-Key** | Cyber vulns, outages, BGP anomalies, censorship & pivot |
+| `TeleGeography` Cables + `SondeHub` + `APRS/OGN` + `Safecast` | **Zero-Key** | Subsea cables, balloons, FLARM/SAR & CBRN radiation |
+| `AISStream` Live Global Maritime WebSocket | Optional | Free API key (`aisstream.io`) via `config.toml` or `ARGUS_AISSTREAM_KEY` |
+| `NASA FIRMS` VIIRS Thermal Hotspots | Optional | Free `MAP_KEY` via `config.toml` or `ARGUS_FIRMS_KEY` |
+| `Gemini AI` / Local `Ollama` Strategic Analyst | Optional | `ARGUS_GEMINI_KEY` / `GEMINI_API_KEY` or local `ollama_url` |
+| `Shodan` / `OpenWeather` / `FlightAware` / `ACLED` / Local `dump1090` | Optional | All have zero-key fallbacks (`InternetDB`, `hexdb.io`, `GDELT`) |
 
 ---
 
-## Kurulum, Yapılandırma ve Çalıştırma
+## Installation, Configuration & Quickstart
 
-### Sistem Gereksinimleri (Linux)
-- **Rust Toolchain:** `rustc` & `cargo` (1.80+ önerilir)
-- **Ses & Derleme Paketleri:**
-  - **Arch Linux:** `sudo pacman -S alsa-lib pkgconf`
-  - **Debian / Ubuntu:** `sudo apt install libasound2-dev pkg-config build-essential`
+### Prerequisites
+- **Rust toolchain** (`1.80+`, `cargo`)
+- **Linux audio/optional tools:** ALSA/PipeWire (`libasound2-dev` on Debian/Ubuntu or `alsa-lib` on Arch for building `rodio`) and `ffmpeg` (optional, for World Radio FM streams). SQLite is bundled automatically via `rusqlite`.
 
-### 1. Depoyu Klonlama ve Yapılandırma
+### 1. Clone & Build
 ```bash
 git clone https://github.com/NothingManTR/project-sentinel.git
 cd project-sentinel
+cargo build --release --bin argus-osint
+```
+
+### 2. Configure (Optional — Works Out-of-the-Box Without Keys)
+```bash
 cp config.example.toml config.toml
+# Edit config.toml to set `[ui] language = "en"` (or "tr") and any optional API keys
 ```
+> Security note: `config.toml` is listed in `.gitignore` and is never committed. All keys can also be supplied via `ARGUS_*` environment variables (`ARGUS_LANG`, `ARGUS_AISSTREAM_KEY`, `ARGUS_GEMINI_KEY`, `ARGUS_FIRMS_KEY`, `ARGUS_SHODAN_KEY`).
 
-[config.example.toml](config.example.toml) şablonunu referans alarak `config.toml` içine yalnızca kullanmak istediğiniz opsiyonel anahtarları ekleyin (`config.toml` dosyası `.gitignore` içerisindedir, repoya gönderilmez):
-
-```toml
-[station]
-callsign = "ARGUS-STATION"
-name = "Istanbul Tactical OSINT Node"
-default_lat = 41.0082
-default_lon = 28.9784
-auto_ip_location = true
-
-[api_keys]
-shodan_key = ""
-aisstream_key = ""
-nasa_firms_key = ""
-gemini_key = ""
-gemini_model = "gemini-3.8-flash"
-openweather_key = ""
-flightaware_key = ""
-```
-
-### 2. Derleme ve Çalıştırma
+### 3. Run
 ```bash
-cargo build --release
-./target/release/argus-osint
-```
+# Launch in English:
+./target/release/argus-osint --lang en
 
-> **İpucu:** Canlı uçak fotoğraflarını yüksek çözünürlüklü görmek için `Sixel` destekli bir terminal (örneğin `foot`, `wezterm`, `kitty`) kullanabilirsiniz; desteklemeyen terminallerde veya `tmux` içinde otomatik olarak `Halfblocks` moduna geçer.
+# Launch in Turkish:
+./target/release/argus-osint --lang tr
+
+# Run system, font, SQLite Vault & API diagnostics:
+./target/release/argus-osint --lang en --doctor
+
+# Optional: install custom 8-direction tactical aircraft/vessel vector font:
+cargo run --release --bin argus-fontgen
+mkdir -p ~/.local/share/fonts && cp assets/fonts/ArgusTactical.ttf ~/.local/share/fonts/ && fc-cache -f
+```
 
 ---
 
-## Klavye, Fare ve Harita Katmanı Kontrolleri
+## Embedded MCP Server v2 (18 AI Agent Tools)
 
-### Genel Navigasyon & Komutlar
-| Tuş / Etkileşim | İşlev |
+Project Sentinel ships with a built-in stdio **Model Context Protocol (JSON-RPC 2.0)** server (`argus-osint --mcp`) that automatically bridges to a running TUI instance over a user-private `0600` Unix domain socket (`$XDG_RUNTIME_DIR/argus-sentinel.sock`), or runs headless if no TUI is open.
+
+```json
+{
+  "mcpServers": {
+    "project-sentinel": {
+      "command": "/path/to/project-sentinel/target/release/argus-osint",
+      "args": ["--mcp", "--lang", "en"]
+    }
+  }
+}
+```
+
+| # | MCP Tool | Description |
+| :-: | :--- | :--- |
+| 1 | `get_sitrep_snapshot` | Live multi-domain counts, HUD summary, camera state, optics & recent alerts |
+| 2 | `analyst_query` | Run structured queries (`alt>40000 mil`, `near:Incirlik 300km`, `sat:ISS pass`, `geo:`) |
+| 3 | `nearby_contacts` | Multi-layer proximity search within `radius_km` of `(lat, lon)` |
+| 4 | `query_flights` | Filter live ADS-B targets by military flag, altitude & limit |
+| 5 | `query_vessels` | Query live AIS fleet & naval warships |
+| 6 | `satellite_next_pass` | Compute next SGP4 pass for a named satellite |
+| 7 | `feed_health` | Retrieve status, latency, record counts & errors across all feeds |
+| 8 | `fly_to` | Pan/zoom the live TUI map camera to a place, base, or `(lat, lon)` |
+| 9 | `set_sensor_optics` | Switch live TUI optics (`graphite`, `nvg`, `flir`, `crt`, `noir`, `omarchy`) |
+| 10 | `add_map_annotation` | Add a persistent Pin, Route, or Geofence polygon to the Tactical Whiteboard |
+| 11 | `query_ontology_graph` | Fetch 1-hop or 2-hop ego-graph & provenance from the Gotham Ontology |
+| 12 | `get_cii_rankings` | Retrieve 32-country 7-stream Country Instability Index rankings |
+| 13 | `check_sanctions` | Query live target sanctions matches & local OpenSanctions/OFAC index |
+| 14 | `cyber_pivot` | Run 0-key recursive RDAP + DoH DNS + RIPEstat BGP + URLhaus graph pivot |
+| 15 | `vault_search` | Search embedded SQLite FTS5 archive & 7-day target track history |
+| 16 | `manage_case_ach` | List cases, evaluate ACH/WEP scores, or add NATO Admiralty-graded evidence |
+| 17 | `scan_tactical_poi` | Scan OSM Overpass military/radar/airfield/port/power POIs & link to graph |
+| 18 | `lookup_corporate_owner` | Resolve GLEIF LEI corporate/ship-owner entities & link to Ontology Graph |
+
+---
+
+## Keyboard & Mouse Command Reference
+
+| Shortcut | Action |
 | :--- | :--- |
-| **`F1` – `F11`** | Modüller arası geçiş (`Özet`, `Harita`, `Hava`, `Deniz`, `SIGINT`, `OSINT`, `Siber`, `Uydu`, `MASINT`, `Not`, `Araç`) |
-| **`?` / `F12`** | Tam klavye kısayolları ve yardım penceresi |
-| **`Shift+A` / `Ctrl+A` / `[AI:SITREP]`** | Çok modlu **Gemini AI Analiz Aracını** aç (`1`: Küresel Flashpoint, `2`: Seçili Hedef, `3`: Bölgesel Kriz, `4`: Özel Soru, `R`: Yenile); üretilen raporlar `reports/` altına otomatik kaydedilir |
-| **`K` / `Ctrl+S` / `H` / `E`** *(Diyalogda)* | Açık AI raporunu/dosyayı `reports/*.md` kaydet (`K`/`Ctrl+S`), karanlık tema **HTML Brifing Paketi** üret (`H`), `notes.txt` içine ekle (`E`) |
-| **`Ctrl+E` / `[Rapor]`** | Anlık konsol raporunu `sentinel_report_*.md` olarak kaydet |
-| **`/`** | Küresel arama ve filtreleme |
-| **`W` / `[Web]`** | Tarayıcıda canlı `http://127.0.0.1:8090` Leaflet Web Haritasını aç |
-| **`I` / `Z`** | Sağ Teknik Denetçi panelini aç/kapat / Aktif paneli büyüt-küçült |
-| **Üst `DEFCON` Rozeti (Tık)** | Komutanlık bazlı canlı OSINT DEFCON dökümünü aç |
-| **`Q` / `Esc`** | Diyaloğu kapat veya uygulamadan çık |
-
-### Harita & Hedef Kontrolleri (`F1` / `F2` / Mini-Harita)
-- **Fare:** Sol tık sürükle (`Pan`), fare tekerleği veya `+`/`-` (`Zoom`), hedefe tek tık (`Denetçi`), çift tık veya `Enter`/`O` (`Fotoğraflı Tam Dosya`).
-- **`G` / `F` / `B`:** Haritada Odakla / Otomatik Takip Kilidi / Watchlist Ekle-Çıkar.
-- **`V` / `P`:** Harita render stili değiştir (`Topo`, `Gece`, `Arazi`, `Vektör`) / Uçakları platform şekliyle göster (`[ :Sekil]`).
-- **Üst Katman Düğmeleri:** `[x:Air]`, `[x:Sea]`, `[x:Sat]`, `[x:Fire]`, `[x:Geo]`, `[ :SDR]`, `[ :Kbl]` *(K-1)*, `[ :Met]` *(A-3)*, `[x:Fuz]` *(K-4)*, `[ :Ntm]` *(N-4 NOTAM/SIGMET/GPS-JAM Çokgenleri)*.
-- **Bölge Hızlı Odak:** `[TR]`, `[IST]`, `[D.Akd]`, `[Krdnz]`, `[CENT]`, `[Dunya]`.
-
-### SIGINT (`F5`), MASINT (`F9`) & Notlar/Arşiv (`F10`) Kontrolleri
-- **`F5` SIGINT:** `S` (Canlı KiwiSDR Ses Aç/Kapat), `1`–`9` (HF Ön Ayar Frekansları), `F` (Serbest kHz Girişi), `U` (Mod: `USB`/`LSB`/`AM`/`CW`), `L` (Oto-Alıcı Kilidi), `V` (`.wav` Kayıt), `T` (Bant Tarayıcı), `X` (VOX Oto-Kayıt), `C` (CW Morze Çözücü), `Tab` (Alıcı/EAM Odağı), `N` (Sonraki Alıcı).
-- **`F9` MASINT:** `1` Depremler, `2` NASA FIRMS Termal, `3` Safecast CBRN & NOAA Uzay Havası.
-- **`F10` Notlar & AI Rapor Arşivi:** `Tab` (Sol Dosya Arşivi `notes.txt` + `reports/*.md/*.html` ↔ Sağ Editör), `Ok`/`PgUp`/`PgDn`/Tekerlek (Kaydır & Dosya Seç), `Ctrl+S` (Kaydet), `Ctrl+N` (Yeni `.md` Not), `Ctrl+T` (Seçili Hedefi Ekle), `Ctrl+H` (HTML Brifing), `F5` (UTC Zaman Damgası), `Ctrl+D`/`Delete` (Arşiv Dosyası Sil).
+| `Ctrl+K` | Global **Command Palette** (views, actions, regions, live targets) |
+| `Ctrl+N` / `[≡]` | Toggle **Left Navigation Rail** (Full / Compact Icon / Hidden) |
+| `Alt+G` / `[EN]` | Switch **Interface Language** live (`EN` ↔ `TR`) |
+| `F1` – `F11` | Workspaces: Command, Map, Air, Sea, SIGINT, OSINT, Cyber, Space, MASINT, Notes, Tools/SunCalc |
+| `F12` | **Live Sensor Ops Center** (`Space`: Pause/Resume, `R`: Refresh, `A`: Refresh All) |
+| `Ctrl+W` | **Case & ACH Analysis Workbench** (Arrows: cell, `Space`: rate, `A`/`1`: NATO A1–F6, `N`: new, `E`: ICD 203) |
+| `Ctrl+G` | **SQLite Vault FTS5** global historical search modal |
+| `Ctrl+B` | Add selected target/entity as Admiralty-graded evidence to the active Case |
+| `L` | **Gotham Ontology Link Graph** (`1`/`2`: Hops, `Enter`: Pivot, `S`: STIX 2.1 + GraphML) |
+| `K` / `Y` / `X` | Terminal Cockpit (`K`), Nearby Radar Ring (`Y`), Tactical Whiteboard (`X`) |
+| `:` / `/` | Analyst Query Engine (`:`) / Live view filter (`/`) |
+| `T` / `Alt+1..6` | Cycle / select **Sensor Optics** (`Graphite`, `NVG`, `FLIR`, `CRT`, `Noir`, `Omarchy`) |
+| `Alt+L` / `V` / `P` | Dashboard Layout (`Alt+L`), Map Style (`V`), Icon Pack (`P`) |
+| `Shift+A` / `Shift+W` | AI Strategic Analyst (`Shift+A`) / Open Live Web Map (`Shift+W`) |
+| `?` / `M` / `Q` | Operator Manual (`?`), Mute Audio (`M`), Quit (`Q` / `Ctrl+C`) |
 
 ---
 
-## Testler ve Doğrulama
+## Testing & Diagnostics
 
 ```bash
-# Statik analiz (uyarılar hata sayılır)
-cargo clippy --all-targets -- -D warnings
+# Strict lint check across all 4 crates (0 warnings)
+cargo clippy --workspace --all-targets -- -D warnings
 
-# Çevrimdışı birim testleri (harici canlı ağ testleri hariç)
-cargo test --workspace -- --skip test_live_ --skip test_celestrak_ --skip test_cisa_ --skip test_ioda_ --skip test_aisstream_ --skip test_safecast_
+# Run deterministic unit test suites across all 4 crates (105+ tests)
+cargo test -p argus-vault
+cargo test -p argus-core
+cargo test -p argus-tui
+cargo test -p argus-ingest -- --skip test_live_ --skip test_aisstream --skip test_safecast --skip test_ioda --skip test_cisa --skip test_celestrak --skip test_usgs --skip test_noaa --skip test_all_feeds
+
+# Live diagnostic & MCP smoke test
+./target/release/argus-osint --lang en --doctor
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | ./target/release/argus-osint --mcp
 ```
 
 ---
 
-## Güvenlik ve Gizlilik
-- `config.toml` içerisinde yer alan API anahtarları **yalnızca yerel makinenizde** tutulur ve `.gitignore` ile sürüm kontrolü dışında bırakılır.
-- Gemini AI analiz özelliği (`[AI:SITREP]`), yalnızca kullanıcı açıkça tetiklediğinde (`Shift+A` / `Ctrl+A` / buton tıkı) o anki canlı telemetri özetini Gemini API'ye gönderir; arka planda otomatik veri gönderimi yapmaz.
+## License
 
-## Lisans
-
-Bu proje [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+Licensed under the [MIT License](LICENSE).

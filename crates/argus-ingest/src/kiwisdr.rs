@@ -83,6 +83,9 @@ pub fn parse_kiwi_snd_frame(
     let payload = &frame[10..];
 
     let is_compressed = (flags & 0x10) != 0;
+    if (flags & 0x02) != 0 {
+        *adpcm = ImaAdpcmDecoder::default();
+    }
     let samples = if is_compressed {
         adpcm.decode_block(payload)
     } else {
@@ -103,6 +106,9 @@ pub fn parse_kiwi_snd_frame(
 
 /// Gerçek PCM ses örneklerinden 60-bin Ayrık Fourier Dönüşümü (DFT) şelale satırı hesaplar
 pub fn compute_dft_waterfall_row(samples: &[f32], num_bins: usize) -> Vec<u8> {
+    if num_bins == 0 {
+        return Vec::new();
+    }
     let n = samples.len().min(256);
     if n < 16 {
         return vec![0; num_bins];
@@ -142,7 +148,7 @@ pub async fn fetch_public_kiwisdr_nodes(client: &reqwest::Client) -> Vec<SdrNode
 
     if let Ok(resp) = client.get(url).send().await {
         if resp.status().is_success() {
-            if let Ok(text) = resp.text().await {
+            if let Ok(text) = crate::read_text_limited(resp, 6 * 1024 * 1024).await {
                 if let (Some(start), Some(end)) = (text.find('['), text.rfind(']')) {
                     if start < end {
                         let inner = text[start + 1..end].trim().trim_end_matches(',');
@@ -157,10 +163,12 @@ pub async fn fetch_public_kiwisdr_nodes(client: &reqwest::Client) -> Vec<SdrNode
                                 let users: u32 = item["users"]
                                     .as_str()
                                     .and_then(|s| s.parse().ok())
+                                    .or_else(|| item["users"].as_u64().map(|v| v as u32))
                                     .unwrap_or(99);
                                 let users_max: u32 = item["users_max"]
                                     .as_str()
                                     .and_then(|s| s.parse().ok())
+                                    .or_else(|| item["users_max"].as_u64().map(|v| v as u32))
                                     .unwrap_or(0);
                                 let raw_url = item["url"].as_str().unwrap_or("").trim();
 
@@ -186,11 +194,11 @@ pub async fn fetch_public_kiwisdr_nodes(client: &reqwest::Client) -> Vec<SdrNode
                                     {
                                         continue;
                                     }
-                                    let snr_str = item["snr"].as_str().unwrap_or("0");
-                                    let snr: i32 = snr_str
-                                        .split(',')
-                                        .next()
+                                    let snr: i32 = item["snr"]
+                                        .as_str()
+                                        .and_then(|s| s.split(',').next())
                                         .and_then(|s| s.parse().ok())
+                                        .or_else(|| item["snr"].as_i64().map(|v| v as i32))
                                         .unwrap_or(12);
                                     if snr < 5 {
                                         continue;
@@ -341,13 +349,22 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
         .unwrap_or_default();
 
     // Başlangıçta canlı KiwiSDR alıcı dizinini çek
+    let t0 = Instant::now();
     let initial_nodes = fetch_public_kiwisdr_nodes(&http_client).await;
     if !initial_nodes.is_empty() {
+        let cnt = initial_nodes.len();
         let mut st = state.write();
         st.sdr_nodes = initial_nodes;
         st.sdr_status = format!(
             "HAZIR: {} Canli KiwiSDR HF Alicisi Bulundu (Dinlemek icin S)",
-            st.sdr_nodes.len()
+            cnt
+        );
+        st.record_feed_ok("KiwiSDR HF", t0.elapsed().as_millis() as u64, cnt);
+    } else {
+        state.write().record_feed_err(
+            "KiwiSDR HF",
+            "KiwiSDR dizini bos/erisilemedi",
+            t0.elapsed().as_millis() as u64,
         );
     }
 
@@ -370,8 +387,10 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
             // Boştayken her 5 dakikada bir canlı alıcı dizinini tazele (seçili alıcıyı koru)
             if last_dir_refresh.elapsed() > Duration::from_secs(300) {
                 last_dir_refresh = Instant::now();
+                let t_dir = Instant::now();
                 let nodes = fetch_public_kiwisdr_nodes(&http_client).await;
                 if !nodes.is_empty() {
+                    let cnt = nodes.len();
                     let mut st = state.write();
                     let sel_host = st.sdr_nodes.get(st.active_sdr_idx).map(|n| n.host_port.clone());
                     let cur_host = st.sdr_nodes.get(st.sdr_scroll).map(|n| n.host_port.clone());
@@ -382,6 +401,13 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
                     st.sdr_scroll = cur_host
                         .and_then(|h| st.sdr_nodes.iter().position(|n| n.host_port == h))
                         .unwrap_or(st.active_sdr_idx);
+                    st.record_feed_ok("KiwiSDR HF", t_dir.elapsed().as_millis() as u64, cnt);
+                } else {
+                    state.write().record_feed_err(
+                        "KiwiSDR HF",
+                        "KiwiSDR dizini tazelenemedi",
+                        t_dir.elapsed().as_millis() as u64,
+                    );
                 }
             }
             sleep(Duration::from_millis(200)).await;
@@ -458,11 +484,20 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
         };
 
         // 1. KiwiSDR Yetkilendirme El Sıkışması
-        if ws_stream
-            .send(Message::Text("SET auth t=kiwi p=#".to_string()))
-            .await
-            .is_err()
-        {
+        if !matches!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                ws_stream.send(Message::Text("SET auth t=kiwi p=#".to_string())),
+            )
+            .await,
+            Ok(Ok(()))
+        ) {
+            if auto_failover {
+                let mut st = state.write();
+                if !st.sdr_nodes.is_empty() {
+                    st.active_sdr_idx = (active_idx + 1) % st.sdr_nodes.len();
+                }
+            }
             sleep(Duration::from_millis(1000)).await;
             continue;
         }
@@ -604,7 +639,18 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
             let msg_res = match tokio::time::timeout(ws_read_timeout, ws_stream.next()).await {
                 Ok(Some(res)) => res,
                 _ => {
-                    read_timed_out_or_errored = true;
+                    if cur_auto_failover {
+                        let mut st = state.write();
+                        if !st.sdr_nodes.is_empty() {
+                            st.active_sdr_idx = (active_idx + 1) % st.sdr_nodes.len();
+                        }
+                        st.sdr_status = format!(
+                            "WS ZAMAN ASIMI/KESILDI ({}), SIRADAKI ALICIYA GECILIYOR...",
+                            target_node.host_port
+                        );
+                    } else {
+                        read_timed_out_or_errored = true;
+                    }
                     break;
                 }
             };
@@ -614,7 +660,11 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
                 tuned_freq = req_freq;
                 tuned_mode = req_mode;
                 let cmd = build_tune_cmd(tuned_freq, &tuned_mode);
-                let _ = ws_stream.send(Message::Text(cmd)).await;
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    ws_stream.send(Message::Text(cmd)),
+                )
+                .await;
                 let mut st = state.write();
                 st.sdr_audio_queue.lock().clear();
                 st.sdr_status = format!(
@@ -626,11 +676,20 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
             // Periyodik Keepalive
             if last_keepalive.elapsed() >= Duration::from_secs(4) {
                 last_keepalive = Instant::now();
-                if ws_stream
-                    .send(Message::Text("SET keepalive".to_string()))
-                    .await
-                    .is_err()
-                {
+                if !matches!(
+                    tokio::time::timeout(
+                        Duration::from_secs(5),
+                        ws_stream.send(Message::Text("SET keepalive".to_string())),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                ) {
+                    if cur_auto_failover {
+                        let mut st = state.write();
+                        if !st.sdr_nodes.is_empty() {
+                            st.active_sdr_idx = (active_idx + 1) % st.sdr_nodes.len();
+                        }
+                    }
                     break;
                 }
             }
@@ -638,7 +697,15 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
             let bin_data = match msg_res {
                 Ok(Message::Binary(b)) => b,
                 Ok(Message::Text(t)) => t.into_bytes(),
-                Err(_) => break,
+                Err(_) => {
+                    if cur_auto_failover {
+                        let mut st = state.write();
+                        if !st.sdr_nodes.is_empty() {
+                            st.active_sdr_idx = (active_idx + 1) % st.sdr_nodes.len();
+                        }
+                    }
+                    break;
+                }
                 _ => continue,
             };
 
@@ -708,7 +775,11 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
                         "SET keepalive".to_string(),
                     ];
                     for cmd in init_cmds {
-                        let _ = ws_stream.send(Message::Text(cmd)).await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(5),
+                            ws_stream.send(Message::Text(cmd)),
+                        )
+                        .await;
                     }
 
                     let mut st = state.write();
@@ -850,6 +921,8 @@ pub async fn run_kiwisdr_worker(state: Arc<RwLock<AppState>>) {
 
         if read_timed_out_or_errored {
             sleep(Duration::from_millis(2500)).await;
+        } else if state.read().is_radio_playing {
+            sleep(Duration::from_millis(600)).await;
         }
     }
 }

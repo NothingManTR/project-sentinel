@@ -12,10 +12,7 @@ const CRITICAL_PORTS: &[u16] = &[
 ];
 
 #[derive(Deserialize, Debug)]
-#[allow(dead_code)]
 struct InternetDbResponse {
-    #[serde(default)]
-    ip: String,
     #[serde(default)]
     hostnames: Vec<String>,
     #[serde(default)]
@@ -67,10 +64,16 @@ impl ShodanClient {
     /// Belirtilen IP adresi veya alan adı için Shodan + RIPE Stat BGP + Canlı Asenkron 16-Port & Banner Kesfi yapar
     pub async fn lookup_host(&self, target: &str) -> anyhow::Result<ShodanHostInfo> {
         let target = target.trim();
+        if target.is_empty() {
+            anyhow::bail!("Hedef IP veya alan adi bos");
+        }
         let is_domain = target.parse::<IpAddr>().is_err();
 
         let ip = if is_domain {
-            if let Ok(addrs) = tokio::net::lookup_host((target, 443)).await {
+            if let Ok(Ok(addrs)) =
+                tokio::time::timeout(Duration::from_secs(4), tokio::net::lookup_host((target, 443)))
+                    .await
+            {
                 let addr_list: Vec<SocketAddr> = addrs.collect();
                 addr_list
                     .iter()
@@ -198,7 +201,8 @@ impl ShodanClient {
     }
 
     async fn fetch_internetdb(&self, ip: &str) -> Option<InternetDbResponse> {
-        let db_url = format!("https://internetdb.shodan.io/{}", ip);
+        let parsed: IpAddr = ip.parse().ok()?;
+        let db_url = format!("https://internetdb.shodan.io/{}", parsed);
         let fut = async {
             let resp = self.client.get(&db_url).send().await.ok()?;
             if !resp.status().is_success() {
@@ -213,11 +217,12 @@ impl ShodanClient {
     }
 
     async fn fetch_ripe_stat(&self, ip: &str) -> Option<RipeInfo> {
+        let parsed: IpAddr = ip.parse().ok()?;
         let net_url = format!(
             "https://stat.ripe.net/data/network-info/data.json?resource={}",
-            ip
+            parsed
         );
-        let whois_url = format!("https://stat.ripe.net/data/whois/data.json?resource={}", ip);
+        let whois_url = format!("https://stat.ripe.net/data/whois/data.json?resource={}", parsed);
 
         let net_fut = async {
             let resp = self.client.get(&net_url).send().await.ok()?;
@@ -292,7 +297,11 @@ impl ShodanClient {
         let Ok(ip_addr) = ip_str.parse::<IpAddr>() else {
             return (Vec::new(), Vec::new());
         };
-        let host_owned = host_hdr.to_string();
+        let host_owned: String = host_hdr
+            .chars()
+            .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
+            .take(128)
+            .collect();
         let mut set = JoinSet::new();
 
         for &port in CRITICAL_PORTS {
@@ -337,7 +346,8 @@ impl ShodanClient {
                         let srv = txt
                             .lines()
                             .find(|l| l.to_ascii_lowercase().starts_with("server:"))
-                            .map(|l| l[7..].trim().to_string());
+                            .and_then(|l| l.get(7..))
+                            .map(|s| s.trim().to_string());
                         match srv {
                             Some(s) if !s.is_empty() => Some(format!("{}/tcp: HTTP ({})", port, s)),
                             _ => Some(format!("{}/tcp: HTTP", port)),
@@ -394,7 +404,8 @@ impl ShodanClient {
     }
 
     async fn fetch_geoip(&self, ip: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
-        let ipwho_url = format!("https://ipwho.is/{}", ip);
+        let parsed: IpAddr = ip.parse().ok()?;
+        let ipwho_url = format!("https://ipwho.is/{}", parsed);
         if let Ok(resp) = self.client.get(&ipwho_url).send().await {
             if resp.status().is_success() {
                 if let Ok(json) = resp.json::<serde_json::Value>().await {
@@ -438,7 +449,7 @@ impl ShodanClient {
 
         let geo_url = format!(
             "http://ip-api.com/json/{}?fields=status,country,city,isp,as",
-            ip
+            parsed
         );
         if let Ok(resp) = self.client.get(&geo_url).send().await {
             if resp.status().is_success() {
@@ -454,7 +465,15 @@ impl ShodanClient {
 
     /// Shodan DNS Resolve
     pub async fn resolve_domain(&self, domain: &str) -> Option<String> {
-        let key = self.api_key.as_deref()?;
+        let key = self.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty())?;
+        let domain = domain.trim();
+        if domain.is_empty()
+            || !domain
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        {
+            return None;
+        }
         let url = format!(
             "https://api.shodan.io/dns/resolve?hostnames={}&key={}",
             domain, key
@@ -490,7 +509,7 @@ impl ShodanClient {
             if !resp.status().is_success() {
                 return None;
             }
-            resp.text().await.ok()
+            crate::read_text_limited(resp, 2 * 1024 * 1024).await.ok()
         };
 
         let Some(body) = tokio::time::timeout(Duration::from_millis(3500), fut)

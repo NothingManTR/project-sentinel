@@ -11,12 +11,13 @@ use ratatui::{
 };
 
 pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState) {
-    if !state.is_dialog_open {
+    if !state.is_dialog_open || screen_area.width < 16 || screen_area.height < 10 {
         return;
     }
 
     let has_photo = state.dialog_aircraft_icao.is_some();
-    let is_ai_dialog = state.dialog_title.contains("GEMINI AI");
+    let is_ai_dialog =
+        state.dialog_title.contains("AI ANALIZ") || state.dialog_title.contains("GEMINI AI");
     let is_long_report = state.dialog_content.len() > 14;
     let max_w = if has_photo {
         114
@@ -34,8 +35,8 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
     };
     let dialog_w = max_w.min(screen_area.width.saturating_sub(4));
     let dialog_h = max_h.min(screen_area.height.saturating_sub(4));
-    let dialog_x = (screen_area.width.saturating_sub(dialog_w)) / 2;
-    let dialog_y = (screen_area.height.saturating_sub(dialog_h)) / 2;
+    let dialog_x = screen_area.x + (screen_area.width.saturating_sub(dialog_w)) / 2;
+    let dialog_y = screen_area.y + (screen_area.height.saturating_sub(dialog_h)) / 2;
 
     let dialog_area = Rect {
         x: dialog_x,
@@ -99,7 +100,8 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
         .style(Style::default().bg(BG_PRIMARY));
     frame.render_widget(content_block, content_area);
 
-    let top_reserve = if is_ai_dialog {
+    let show_ai_bar = is_ai_dialog && content_area.height > 4;
+    let top_reserve = if show_ai_bar {
         if state.ai_prompt_input_active || state.ai_followup_input_active {
             2
         } else {
@@ -109,14 +111,14 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
         0
     };
 
-    let mut text_area = Rect {
+    let text_area = Rect {
         x: content_area.x + 1,
         y: content_area.y + 1 + top_reserve,
         width: content_area.width.saturating_sub(2),
         height: content_area.height.saturating_sub(2 + top_reserve),
     };
 
-    if is_ai_dialog && content_area.height > 4 {
+    if show_ai_bar {
         let mode_row = Rect {
             x: content_area.x + 1,
             y: content_area.y + 1,
@@ -202,7 +204,15 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
                 width: content_area.width.saturating_sub(2),
                 height: 1,
             };
-            let q_line = format!(" OZEL SORU (Enter=Gonder, Esc=Iptal): {}_", state.ai_custom_prompt);
+            let prefix = " OZEL SORU (Enter=Gonder, Esc=Iptal): ";
+            let max_in = (prompt_row.width as usize).saturating_sub(prefix.chars().count() + 1);
+            let total_in = state.ai_custom_prompt.chars().count();
+            let visible_in: String = state
+                .ai_custom_prompt
+                .chars()
+                .skip(total_in.saturating_sub(max_in))
+                .collect();
+            let q_line = format!("{}{}_", prefix, visible_in);
             frame.render_widget(
                 Paragraph::new(Span::styled(
                     q_line,
@@ -220,10 +230,15 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
                 width: content_area.width.saturating_sub(2),
                 height: 1,
             };
-            let q_line = format!(
-                " TAKIP SORUSU (Cok-Turlu Analist │ Enter=Sor, Esc=Iptal): {}_",
-                state.ai_followup_input
-            );
+            let prefix = " TAKIP SORUSU (Enter=Sor, Esc=Iptal): ";
+            let max_in = (prompt_row.width as usize).saturating_sub(prefix.chars().count() + 1);
+            let total_in = state.ai_followup_input.chars().count();
+            let visible_in: String = state
+                .ai_followup_input
+                .chars()
+                .skip(total_in.saturating_sub(max_in))
+                .collect();
+            let q_line = format!("{}{}_", prefix, visible_in);
             frame.render_widget(
                 Paragraph::new(Span::styled(
                     q_line,
@@ -235,7 +250,6 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
                 prompt_row,
             );
         }
-        text_area.y = content_area.y + 1 + top_reserve;
     }
 
     let mut lines: Vec<Line> = state
@@ -305,7 +319,17 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
                 }
             }
         }
-        if let Some(t) = state.inspected_target() {
+        if let Some(t) = state
+            .inspected_target()
+            .filter(|t| t.id.eq_ignore_ascii_case(&icao))
+            .or_else(|| {
+                state
+                    .air_targets
+                    .iter()
+                    .find(|t| t.id.eq_ignore_ascii_case(&icao))
+                    .cloned()
+            })
+        {
             let cs_key = t.callsign.trim().to_uppercase();
             if let Some(sched) = state.flight_schedule_cache.get(&cs_key) {
                 lines.push(Line::from(Span::styled(
@@ -371,7 +395,9 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
             frame.render_widget(text_p, split[0]);
             render_aircraft_photo_box(frame, split[1], state, &icao);
         } else {
-            let text_p = Paragraph::new(lines).scroll((state.dialog_scroll, 0));
+            let text_p = Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .scroll((state.dialog_scroll, 0));
             frame.render_widget(text_p, text_area);
         }
     } else {
@@ -387,19 +413,30 @@ pub fn render_dialog(frame: &mut Frame, screen_area: Rect, state: &mut AppState)
         (" [E: Notlara Ekle] ", HitTarget::DialogExportNote, TELETEXT_BLACK, TELETEXT_YELLOW),
         (" [Esc: Kapat] ", HitTarget::DialogClose, FG_PRIMARY, BG_SURFACE),
     ];
-    let total_btn_w: u16 = btns.iter().map(|b| b.0.chars().count() as u16 + 1).sum();
-    let mut bx = dialog_area.x + dialog_area.width.saturating_sub(total_btn_w) / 2;
+    let total_btn_w: u16 = btns
+        .iter()
+        .map(|b| b.0.chars().count() as u16)
+        .sum::<u16>()
+        .saturating_add(btns.len().saturating_sub(1) as u16);
+    let inner_w = dialog_area.width.saturating_sub(2);
+    let mut bx = dialog_area
+        .x
+        .saturating_add(1)
+        .saturating_add(inner_w.saturating_sub(total_btn_w) / 2);
+    let right_limit = dialog_area
+        .x
+        .saturating_add(dialog_area.width.saturating_sub(1));
     let by = dialog_area.y + dialog_area.height.saturating_sub(2);
     for (lbl, target, fg, bg) in btns {
         let w = lbl.chars().count() as u16;
-        if bx + w <= dialog_area.x + dialog_area.width.saturating_sub(2) {
+        if bx.saturating_add(w) <= right_limit {
             let rect = Rect { x: bx, y: by, width: w, height: 1 };
             frame.render_widget(
                 Paragraph::new(Span::styled(lbl, Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD))),
                 rect,
             );
             state.hit_tester.register(rect, target);
-            bx += w + 1;
+            bx = bx.saturating_add(w).saturating_add(1);
         }
     }
 }

@@ -12,13 +12,10 @@ pub fn parse_isigmet_json(raw: &str) -> Vec<AirspaceWarning> {
             continue;
         };
         let mut poly: Vec<(f64, f64)> = Vec::new();
-        let (mut sum_lat, mut sum_lon) = (0.0_f64, 0.0_f64);
         for c in coords_arr {
             if let (Some(lat), Some(lon)) = (c["lat"].as_f64(), c["lon"].as_f64()) {
-                if lat.abs() <= 90.0 && lon.abs() <= 180.0 {
+                if lat.is_finite() && lon.is_finite() && lat.abs() <= 90.0 && lon.abs() <= 180.0 {
                     poly.push((lon, lat));
-                    sum_lat += lat;
-                    sum_lon += lon;
                 }
             }
         }
@@ -30,7 +27,10 @@ pub fn parse_isigmet_json(raw: &str) -> Vec<AirspaceWarning> {
                 poly.push(first);
             }
         }
-        let n = (poly.len().saturating_sub(1)).max(1) as f64;
+        let ring = &poly[..poly.len().saturating_sub(1)];
+        let n = ring.len().max(1) as f64;
+        let sum_lat: f64 = ring.iter().map(|p| p.1).sum();
+        let sum_lon: f64 = ring.iter().map(|p| p.0).sum();
         let fir = it["firId"]
             .as_str()
             .or_else(|| it["icaoId"].as_str())
@@ -39,7 +39,10 @@ pub fn parse_isigmet_json(raw: &str) -> Vec<AirspaceWarning> {
         let fir_name = it["firName"].as_str().unwrap_or(&fir);
         let hazard = it["hazard"].as_str().unwrap_or("SIGMET");
         let qual = it["qualifier"].as_str().unwrap_or("");
-        let top_fl = it["top"].as_u64().map(|t| (t / 100) as u32);
+        let top_fl = it["top"]
+            .as_u64()
+            .or_else(|| it["top"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(|v| v.round() as u64))
+            .map(|t| (t / 100) as u32);
         let raw_sigmet: String = it["rawSigmet"]
             .as_str()
             .unwrap_or("")
@@ -178,8 +181,19 @@ pub async fn fetch_airspace_warnings(
     client: &reqwest::Client,
     gps_jam_zones: &[(f64, f64, f64, String)],
 ) -> Vec<AirspaceWarning> {
+    fetch_airspace_warnings_with_status(client, gps_jam_zones)
+        .await
+        .0
+}
+
+/// Canlı SIGMET sorgusunun başarılı olup olmadığını da döndürür (`(warnings, sigmet_ok)`).
+pub async fn fetch_airspace_warnings_with_status(
+    client: &reqwest::Client,
+    gps_jam_zones: &[(f64, f64, f64, String)],
+) -> (Vec<AirspaceWarning>, bool) {
     let mut all = active_conflict_notam_zones();
     all.extend(jam_zones_to_polygons(gps_jam_zones));
+    let mut sigmet_ok = false;
 
     if let Ok(resp) = client
         .get("https://aviationweather.gov/api/data/isigmet?format=json")
@@ -187,14 +201,15 @@ pub async fn fetch_airspace_warnings(
         .await
     {
         if resp.status().is_success() {
-            if let Ok(raw) = resp.text().await {
+            if let Ok(raw) = crate::read_text_limited(resp, 4 * 1024 * 1024).await {
+                sigmet_ok = true;
                 let mut sigmets = parse_isigmet_json(&raw);
                 sigmets.truncate(40);
                 all.extend(sigmets);
             }
         }
     }
-    all
+    (all, sigmet_ok)
 }
 
 #[cfg(test)]
@@ -219,6 +234,19 @@ mod tests {
         assert_eq!(parsed[0].top_fl, Some(140));
         assert_eq!(parsed[0].polygon.len(), 4);
         assert_eq!(parsed[0].polygon.first(), parsed[0].polygon.last());
+
+        // Already-closed polygon must produce identical centroid without double-counting vertex 0
+        let closed_sample = r#"[{
+            "firId": "LTAA",
+            "hazard": "TURB",
+            "top": 36000.0,
+            "coords": [{"lon": 30.0, "lat": 40.0}, {"lon": 32.0, "lat": 40.0}, {"lon": 32.0, "lat": 42.0}, {"lon": 30.0, "lat": 42.0}, {"lon": 30.0, "lat": 40.0}]
+        }]"#;
+        let closed_parsed = parse_isigmet_json(closed_sample);
+        assert_eq!(closed_parsed.len(), 1);
+        assert!((closed_parsed[0].center_lat - 41.0).abs() < 1e-6);
+        assert!((closed_parsed[0].center_lon - 31.0).abs() < 1e-6);
+        assert_eq!(closed_parsed[0].top_fl, Some(360));
 
         let jams = jam_zones_to_polygons(&[(35.0, 34.0, 120.0, "D. Akdeniz Jamming".to_string())]);
         assert_eq!(jams.len(), 1);

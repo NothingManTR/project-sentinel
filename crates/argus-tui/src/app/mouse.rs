@@ -33,6 +33,8 @@ impl App {
                             st.set_view(view);
                             if view == ActiveView::AirTracks {
                                 st.sync_air_selection();
+                            } else if view == ActiveView::SeaTracks {
+                                Self::sync_sea_selection(&mut st);
                             } else if view == ActiveView::Notepad {
                                 st.refresh_notepad_files();
                             }
@@ -46,12 +48,14 @@ impl App {
                             let now_str = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
                             let lat = st.station_lat;
                             let lon = st.station_lon;
+                            let station_name = st.config.station.name.clone();
+                            let station_cs = st.config.station.callsign.clone();
                             let active_title = st.active_view.title();
                             st.open_dialog("Zaman ve Konum Bilgisi", vec![
                                 format!("ZULU (UTC)       : {}", now_str),
-                                "Yerel İstasyon   : Sentinel Istanbul Node (TR)".to_string(),
+                                format!("Yerel Istasyon   : {} ({})", station_name, station_cs),
                                 format!("Koordinatlar     : {:.4}° N, {:.4}° E", lat, lon),
-                                format!("Aktif Çalışma    : {}", active_title),
+                                format!("Aktif Calisma    : {}", active_title),
                             ]);
                             self.audio.play(SoundEffect::Blip);
                         }
@@ -110,11 +114,13 @@ impl App {
                         }
                         HitTarget::AirFilter(idx) => {
                             Self::apply_air_filter(&mut st, idx);
+                            st.sync_air_selection();
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SeaFilter(idx) => {
-                            st.sea_filter = idx;
+                            st.sea_filter = idx.min(3);
                             st.sea_scroll = 0;
+                            Self::sync_sea_selection(&mut st);
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::OsintCategory(cat) => {
@@ -154,8 +160,10 @@ impl App {
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::GeointLayer(idx) => {
-                            st.geoint_layers ^= 1 << idx;
-                            let _ = st.save_session();
+                            if idx < 21 {
+                                st.geoint_layers ^= 1u32 << idx;
+                                let _ = st.save_session();
+                            }
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SigintPreset(idx) => {
@@ -182,7 +190,7 @@ impl App {
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleSdrRecord => {
-                            st.sdr_recording = !st.sdr_recording;
+                            Self::toggle_sdr_record(&mut st);
                             self.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::ToggleSdrScanner => {
@@ -200,7 +208,12 @@ impl App {
                         HitTarget::MapSdrNode(idx) => {
                             if let Some(node) = st.sdr_nodes.get(idx).cloned() {
                                 st.active_sdr_idx = idx;
-                                st.sdr_scroll = idx;
+                                if let Some(pos) = Self::filtered_sdr_indices(&st)
+                                    .iter()
+                                    .position(|&i| i == idx)
+                                {
+                                    st.sdr_scroll = pos;
+                                }
                                 st.is_radio_playing = true;
                                 Self::sync_radio_state(&self.audio, &st);
                                 st.live_status = format!(
@@ -224,13 +237,23 @@ impl App {
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleRadioAudio => {
-                            st.is_radio_playing = !st.is_radio_playing;
-                            Self::sync_radio_state(&self.audio, &st);
+                            if st.active_view == ActiveView::Sigint && st.sigint_sub_tab == 1 {
+                                self.toggle_world_radio_audio(&mut st);
+                            } else {
+                                if !st.is_radio_playing && st.world_radio_playing {
+                                    st.world_radio_playing = false;
+                                    self.audio.play_world_radio(None);
+                                }
+                                st.is_radio_playing = !st.is_radio_playing;
+                                Self::sync_radio_state(&self.audio, &st);
+                            }
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::MapStyleToggle => {
                             st.map_style = st.map_style.next();
+                            st.force_terminal_clear = true;
                             st.live_status = format!("HARITA MODU: {}", st.map_style.label());
+                            let _ = st.save_session();
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleMapAircraftShapes => {
@@ -246,6 +269,10 @@ impl App {
                             self.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::MapTarget(tile_idx, row_idx) => {
+                            st.hit_tester.on_drag_start(col, row);
+                            if st.active_view == ActiveView::Dashboard {
+                                st.active_tile = 0;
+                            }
                             Self::select_item_for_inspector(&mut st, tile_idx, row_idx);
                             if is_double_click && Self::open_item_dossier(&mut st, tile_idx, row_idx) {
                                 self.audio.play(SoundEffect::Blip);
@@ -253,10 +280,45 @@ impl App {
                                 self.audio.play(SoundEffect::Click);
                             }
                         }
+                        HitTarget::MapCanvas => {
+                            if st.whiteboard.active {
+                                let (mx, my, mw, mh) = st.map_last_rect;
+                                let map_rect = ratatui::layout::Rect::new(mx, my, mw, mh);
+                                if let Some((lon, lat)) =
+                                    crate::widgets::p100_map::screen_to_lon_lat(map_rect, &st, col, row)
+                                {
+                                    if let Some(pin) = st.whiteboard.add_draft_point(lon, lat) {
+                                        let _ = st.whiteboard.save_scene();
+                                        st.live_status = format!(
+                                            "IGNE EKLENDI: {} ({:.3}N, {:.3}E)",
+                                            pin.name, lat, lon
+                                        );
+                                    } else {
+                                        st.live_status = format!(
+                                            "NOKTA #{}: {:.3}N, {:.3}E (Enter: Bitir | Bksp: Geri Al)",
+                                            st.whiteboard.draft_points.len(),
+                                            lat,
+                                            lon
+                                        );
+                                    }
+                                    self.audio.play(SoundEffect::Blip);
+                                }
+                            } else {
+                                st.hit_tester.on_drag_start(col, row);
+                                if st.active_view == ActiveView::Dashboard {
+                                    st.active_tile = 0;
+                                }
+                            }
+                        }
                         HitTarget::SelectSdrNode(idx) => {
                             if idx < st.sdr_nodes.len() {
                                 st.sigint_focus = 0;
-                                st.sdr_scroll = idx;
+                                if let Some(pos) = Self::filtered_sdr_indices(&st)
+                                    .iter()
+                                    .position(|&i| i == idx)
+                                {
+                                    st.sdr_scroll = pos;
+                                }
                                 st.active_sdr_idx = idx;
                                 if is_double_click && !st.is_radio_playing {
                                     st.is_radio_playing = true;
@@ -310,6 +372,7 @@ impl App {
                                     st.air_sort_asc = false;
                                 }
                                 st.air_scroll = 0;
+                                st.sync_air_selection();
                             } else if tile_idx == 21 {
                                 if st.sea_sort_col == col {
                                     st.sea_sort_asc = !st.sea_sort_asc;
@@ -318,6 +381,7 @@ impl App {
                                     st.sea_sort_asc = false;
                                 }
                                 st.sea_scroll = 0;
+                                Self::sync_sea_selection(&mut st);
                             }
                             self.audio.play(SoundEffect::Click);
                         }
@@ -328,6 +392,7 @@ impl App {
                         HitTarget::SearchClear => {
                             st.search_query.clear();
                             st.is_search_active = false;
+                            Self::sync_active_view_after_search(&mut st);
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::HelpButton => {
@@ -357,8 +422,14 @@ impl App {
                             self.audio.play(SoundEffect::Click);
                         }
                         HitTarget::TableRow(tile_idx, row_idx) => {
-                            if tile_idx < 6 {
-                                st.active_tile = tile_idx;
+                            if st.active_view == ActiveView::Dashboard {
+                                st.active_tile = match tile_idx {
+                                    1 | 4 | 52 => 1,
+                                    2 => 2,
+                                    3 | 50 | 54 => 3,
+                                    30 => 4,
+                                    _ => st.active_tile,
+                                };
                             }
                             Self::select_item_for_inspector(&mut st, tile_idx, row_idx);
                             if is_double_click && Self::open_item_dossier(&mut st, tile_idx, row_idx) {
@@ -371,9 +442,9 @@ impl App {
                             if st.active_view == ActiveView::Dashboard {
                                 st.active_tile = 6;
                             }
-                            let a_len = st.alerts.len();
-                            if alert_idx < a_len {
-                                st.alert_scroll = a_len.saturating_sub(1 + alert_idx);
+                            let (alerts_rev, _) = Self::filtered_alerts_and_fusions(&st);
+                            if let Some(pos) = alerts_rev.iter().position(|&i| i == alert_idx) {
+                                st.alert_scroll = pos;
                             }
                             if let Some(sfx) = Self::handle_alert_click(&mut st, alert_idx, is_double_click) {
                                 self.audio.play(sfx);
@@ -383,7 +454,10 @@ impl App {
                             if st.active_view == ActiveView::Dashboard {
                                 st.active_tile = 6;
                             }
-                            st.alert_scroll = st.alerts.len() + fc_idx;
+                            let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                            if let Some(fpos) = fusions.iter().position(|&i| i == fc_idx) {
+                                st.alert_scroll = alerts_rev.len().saturating_add(fpos);
+                            }
                             if Self::focus_fusion_cluster(&mut st, fc_idx, is_double_click) {
                                 self.audio.play(SoundEffect::Blip);
                             } else {
@@ -397,8 +471,8 @@ impl App {
                                 st.map_center_lon = g.center_lon;
                                 st.map_zoom = 5.5;
                                 st.live_status = format!(
-                                    "BOGAZ ODAK: {} (K->G:{} G->K:{})",
-                                    g.name, g.fwd_count, g.rev_count
+                                    "BOGAZ ODAK: {} ({}:{} {}:{})",
+                                    g.name, g.fwd_label, g.fwd_count, g.rev_label, g.rev_count
                                 );
                                 self.audio.play(SoundEffect::Click);
                             }
@@ -412,8 +486,28 @@ impl App {
                                 st.map_center_lat = f.lat;
                                 st.map_center_lon = f.lon;
                                 st.map_zoom = st.map_zoom.max(4.5);
-                                if let Some(tid) = f.target_id {
-                                    st.selected_target_id = Some(tid);
+                                if let Some(tid) = f.target_id.as_deref() {
+                                    let cleaned = if let Some(rest) = tid.strip_prefix("AAR:") {
+                                        Some(rest.split(':').next().unwrap_or(rest))
+                                    } else if let Some(rest) = tid.strip_prefix("STS:") {
+                                        Some(rest.split(':').next().unwrap_or(rest))
+                                    } else if let Some(rest) = tid.strip_prefix("BASE:") {
+                                        Some(rest.rsplit(':').next().unwrap_or(rest))
+                                    } else if let Some(rest) = tid.strip_prefix("ANOM:") {
+                                        Some(rest)
+                                    } else if tid.starts_with("MASINT:")
+                                        || tid.starts_with("ACLED:")
+                                        || tid.starts_with("FUZ:")
+                                        || tid.starts_with("SYS:")
+                                        || tid.starts_with("BGP:")
+                                    {
+                                        None
+                                    } else {
+                                        Some(tid)
+                                    };
+                                    if let Some(raw_id) = cleaned.filter(|s| !s.is_empty()) {
+                                        st.selected_target_id = Some(raw_id.to_string());
+                                    }
                                 }
                                 st.set_view(ActiveView::Dashboard);
                                 self.audio.play(SoundEffect::Blip);
@@ -525,7 +619,182 @@ impl App {
                             st.live_status = "TAKTIK CETVEL TEMIZLENDI".to_string();
                             self.audio.play(SoundEffect::Click);
                         }
-                        _ => {}
+                        HitTarget::CycleSensorOptics => {
+                            Self::cycle_sensor_optics(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::CycleNearbyRadius => {
+                            Self::cycle_nearby_radius(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::SelectNearbyContact(idx) => {
+                            Self::select_nearby_contact(&mut st, idx);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::ToggleCockpit => {
+                            Self::toggle_cockpit(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::ToggleDrawMode => {
+                            Self::toggle_draw_mode(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::SelectDrawTool(tool_id) => {
+                            st.whiteboard.tool = match tool_id {
+                                0 => argus_core::whiteboard::DrawTool::Pin,
+                                1 => argus_core::whiteboard::DrawTool::Route,
+                                _ => argus_core::whiteboard::DrawTool::Geofence,
+                            };
+                            st.whiteboard.draft_points.clear();
+                            st.live_status = format!("CIZIM ARACI: {}", st.whiteboard.tool.label());
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::FinishDraw => {
+                            Self::finish_whiteboard_draw(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::ExportGeoJson => {
+                            Self::export_whiteboard_geojson(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::AnalystBarOpen => {
+                            st.analyst_bar_active = !st.analyst_bar_active;
+                            if st.analyst_bar_active {
+                                st.analyst_input.clear();
+                            }
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::SigintSubTab(tab) => {
+                            st.sigint_sub_tab = tab.min(2);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::SelectWorldRadio(idx) => {
+                            let autoplay = is_double_click || st.world_radio_playing || st.active_view != ActiveView::Sigint;
+                            self.select_world_radio(&mut st, idx, autoplay);
+                            self.audio.play(if autoplay { SoundEffect::Blip } else { SoundEffect::Click });
+                        }
+                        HitTarget::WorldRadioStep(delta) => {
+                            self.step_world_radio(&mut st, delta);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::CycleDashboardLayout => {
+                            Self::cycle_dashboard_layout(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::DashboardDockTab(tab) => {
+                            st.dashboard_dock_tab = tab.min(4);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::ToggleGraphView => {
+                            Self::toggle_graph_view(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::GraphEdgeRow(idx) => {
+                            st.graph_selected_edge = idx;
+                            Self::graph_pivot_edge(&mut st, idx);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::GraphHopToggle => {
+                            st.graph_max_hops = if st.graph_max_hops == 1 { 2 } else { 1 };
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::GraphExportStix => {
+                            Self::export_ontology_stix(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::OsintCiiCountry(idx) => {
+                            Self::focus_cii_country(&mut st, idx);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::CyberPivotTrigger => {
+                            self.spawn_cyber_pivot(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::CaseAddSelected => {
+                            self.add_selected_to_case(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::CaseExport => {
+                            Self::export_case_bundle(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::ToggleNavRail => {
+                            Self::toggle_nav_rail(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::VaultSearchOpen => {
+                            self.open_vault_search(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::VaultHitRow(idx) => {
+                            st.vault_search_selected = idx;
+                            Self::select_vault_hit(&mut st, idx);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::WorkbenchCaseRow(idx) => {
+                            if idx < st.ach_cases.len() {
+                                st.active_ach_case_idx = idx;
+                                st.ach_cursor_row = 0;
+                                st.ach_cursor_col = 0;
+                                self.audio.play(SoundEffect::Click);
+                            }
+                        }
+                        HitTarget::WorkbenchAchCell(r, c) => {
+                            self.workbench_toggle_ach_cell(&mut st, r, c);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::WorkbenchNewCase => {
+                            self.workbench_new_case(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::WorkbenchExportIcd203 => {
+                            self.workbench_export_icd203(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::WorkbenchCycleAdmiraltySource => {
+                            self.workbench_cycle_admiralty(&mut st, true);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::WorkbenchCycleAdmiraltyInfo => {
+                            self.workbench_cycle_admiralty(&mut st, false);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::SystemOpsFeedRow(idx) => {
+                            st.system_ops_scroll = idx;
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::SystemOpsTogglePause => {
+                            Self::system_ops_toggle_pause(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::SystemOpsRefreshFeed => {
+                            Self::system_ops_refresh_selected(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::SystemOpsRefreshAll => {
+                            Self::system_ops_refresh_all(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::OverpassScanTrigger => {
+                            self.spawn_overpass_scan(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::GleifLookupTrigger => {
+                            self.spawn_gleif_lookup(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::KiwiDfScanTrigger => {
+                            self.spawn_kiwi_df_scan(&mut st);
+                            self.audio.play(SoundEffect::Blip);
+                        }
+                        HitTarget::CalcSubTab(tab) => {
+                            st.suncalc.tab_mode = tab.min(1);
+                            self.audio.play(SoundEffect::Click);
+                        }
+                        HitTarget::ToggleLanguage => {
+                            Self::toggle_language(&mut st);
+                            self.audio.play(SoundEffect::Click);
+                        }
                     }
                 }
             }
@@ -533,9 +802,19 @@ impl App {
                 let mut st = self.state.write();
                 let (dx, dy) = st.hit_tester.on_drag_update(col, row);
                 // Haritada fareyle sürükleyince (Pan)
-                if st.active_view == ActiveView::Geoint || st.active_tile == 0 || st.zoomed_tile == Some(0) {
-                    st.map_center_lon -= (dx as f64) * 0.4 / st.map_zoom;
-                    st.map_center_lat = (st.map_center_lat + (dy as f64) * 0.2 / st.map_zoom).clamp(-85.0, 85.0);
+                if (dx != 0 || dy != 0)
+                    && !st.is_dialog_open
+                    && !st.command_palette.is_open
+                    && !st.analyst_bar_active
+                    && !st.whiteboard.active
+                    && (st.active_view == ActiveView::Geoint
+                        || (st.active_view == ActiveView::Dashboard
+                            && (st.active_tile == 0 || st.zoomed_tile == Some(0))))
+                {
+                    st.follow_target_id = None;
+                    let zoom = st.map_zoom.max(0.1);
+                    st.map_center_lon = (st.map_center_lon - (dx as f64) * 0.45 / zoom).clamp(-180.0, 180.0);
+                    st.map_center_lat = (st.map_center_lat + (dy as f64) * 0.25 / zoom).clamp(-85.0, 85.0);
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
@@ -571,15 +850,21 @@ impl App {
                     st.cyber_scroll = st.cyber_scroll.saturating_sub(2);
                 } else if st.active_view == ActiveView::Notepad {
                     st.notepad.scroll = st.notepad.scroll.saturating_sub(2);
-                } else if st.active_view == ActiveView::Geoint || st.active_tile == 0 || st.zoomed_tile == Some(0) {
+                } else if st.active_view == ActiveView::SystemOps {
+                    st.system_ops_scroll = st.system_ops_scroll.saturating_sub(2);
+                } else if st.active_view == ActiveView::Workbench {
+                    st.ach_cursor_row = st.ach_cursor_row.saturating_sub(1);
+                } else if st.active_view == ActiveView::Geoint
+                    || (st.active_view == ActiveView::Dashboard
+                        && (st.active_tile == 0 || st.zoomed_tile == Some(0)))
+                {
                     st.map_zoom = (st.map_zoom * 1.25).min(50.0);
-                } else {
+                } else if st.active_view == ActiveView::Dashboard {
                     match st.active_tile {
                         1 => st.news_scroll = st.news_scroll.saturating_sub(2),
                         2 => st.target_scroll = st.target_scroll.saturating_sub(2),
                         3 => st.sat_scroll = st.sat_scroll.saturating_sub(2),
-                        4 => st.cyber_scroll = st.cyber_scroll.saturating_sub(2),
-                        5 => st.geo_scroll = st.geo_scroll.saturating_sub(2),
+                        4 => st.eam_scroll = st.eam_scroll.saturating_sub(2),
                         6 => st.alert_scroll = st.alert_scroll.saturating_sub(2),
                         _ => {}
                     }
@@ -588,43 +873,91 @@ impl App {
             MouseEventKind::ScrollDown => {
                 let mut st = self.state.write();
                 if st.is_dialog_open {
-                    st.dialog_scroll = st.dialog_scroll.saturating_add(2);
+                    let max = st.dialog_content.len().saturating_sub(1).min(u16::MAX as usize) as u16;
+                    st.dialog_scroll = st.dialog_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::AirTracks {
-                    st.air_scroll = st.air_scroll.saturating_add(2);
+                    let max = Self::visible_air_count(&mut st).saturating_sub(1);
+                    st.air_scroll = st.air_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::SeaTracks {
-                    st.sea_scroll = st.sea_scroll.saturating_add(2);
+                    let max = Self::visible_sea_indices(&mut st).len().saturating_sub(1);
+                    st.sea_scroll = st.sea_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Masint {
                     if st.masint_tab == 4 {
-                        st.alert_scroll = st.alert_scroll.saturating_add(2);
+                        let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                        let max = (alerts_rev.len() + fusions.len()).saturating_sub(1);
+                        st.alert_scroll = st.alert_scroll.saturating_add(2).min(max);
+                    } else if st.masint_tab == 2 {
+                        let max = Self::filtered_masint_tab_indices(&st, 2).len().saturating_sub(1);
+                        st.radiation_scroll = st.radiation_scroll.saturating_add(2).min(max);
                     } else {
-                        st.radiation_scroll = st.radiation_scroll.saturating_add(2);
-                        st.geo_scroll = st.geo_scroll.saturating_add(2);
+                        let max = Self::filtered_masint_tab_indices(&st, st.masint_tab)
+                            .len()
+                            .saturating_sub(1);
+                        st.geo_scroll = st.geo_scroll.saturating_add(2).min(max);
                     }
                 } else if st.active_view == ActiveView::Sigint {
                     if matches!(st.hit_tester.hit_test(col, row), Some(HitTarget::SdrNodeList) | Some(HitTarget::SelectSdrNode(_))) {
-                        let max = st.sdr_nodes.len().saturating_sub(1);
-                        st.sdr_scroll = (st.sdr_scroll + 2).min(max);
+                        let max = Self::filtered_sdr_indices(&st).len().saturating_sub(1);
+                        st.sdr_scroll = st.sdr_scroll.saturating_add(2).min(max);
                     } else {
-                        st.eam_scroll = st.eam_scroll.saturating_add(2);
+                        let max = st.eam_messages.len().saturating_sub(1);
+                        st.eam_scroll = st.eam_scroll.saturating_add(2).min(max);
                     }
                 } else if st.active_view == ActiveView::Osint {
-                    st.news_scroll = st.news_scroll.saturating_add(2);
+                    let max = if st.news_filter == 5 {
+                        Self::filtered_acled_indices(&st).len()
+                    } else {
+                        Self::filtered_news_indices(&st).len()
+                    }
+                    .saturating_sub(1);
+                    st.news_scroll = st.news_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Satint {
-                    st.sat_scroll = st.sat_scroll.saturating_add(2);
+                    let max = Self::filtered_sat_indices(&st).len().saturating_sub(1);
+                    st.sat_scroll = st.sat_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Cyberint {
-                    st.cyber_scroll = st.cyber_scroll.saturating_add(2);
+                    let max = Self::filtered_cyber_indices(&st).len().saturating_sub(1);
+                    st.cyber_scroll = st.cyber_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Notepad {
-                    st.notepad.scroll = st.notepad.scroll.saturating_add(2);
-                } else if st.active_view == ActiveView::Geoint || st.active_tile == 0 || st.zoomed_tile == Some(0) {
+                    let max = st.notepad.content.lines().count().saturating_sub(1).min(u16::MAX as usize) as u16;
+                    st.notepad.scroll = st.notepad.scroll.saturating_add(2).min(max);
+                } else if st.active_view == ActiveView::SystemOps {
+                    let max = st.feed_health.len().saturating_sub(1);
+                    st.system_ops_scroll = st.system_ops_scroll.saturating_add(2).min(max);
+                } else if st.active_view == ActiveView::Workbench {
+                    let max = st
+                        .ach_cases
+                        .get(st.active_ach_case_idx)
+                        .map(|c| c.evidence.len().saturating_sub(1))
+                        .unwrap_or(0);
+                    st.ach_cursor_row = st.ach_cursor_row.saturating_add(1).min(max);
+                } else if st.active_view == ActiveView::Geoint
+                    || (st.active_view == ActiveView::Dashboard
+                        && (st.active_tile == 0 || st.zoomed_tile == Some(0)))
+                {
                     st.map_zoom = (st.map_zoom / 1.25).max(0.25);
-                } else {
+                } else if st.active_view == ActiveView::Dashboard {
                     match st.active_tile {
-                        1 => st.news_scroll = st.news_scroll.saturating_add(2),
-                        2 => st.target_scroll = st.target_scroll.saturating_add(2),
-                        3 => st.sat_scroll = st.sat_scroll.saturating_add(2),
-                        4 => st.cyber_scroll = st.cyber_scroll.saturating_add(2),
-                        5 => st.geo_scroll = st.geo_scroll.saturating_add(2),
-                        6 => st.alert_scroll = st.alert_scroll.saturating_add(2),
+                        1 => {
+                            let max = Self::filtered_news_indices(&st).len().saturating_sub(1);
+                            st.news_scroll = st.news_scroll.saturating_add(2).min(max);
+                        }
+                        2 => {
+                            let max = Self::filtered_prox_indices(&mut st).len().saturating_sub(1);
+                            st.target_scroll = st.target_scroll.saturating_add(2).min(max);
+                        }
+                        3 => {
+                            let max = Self::filtered_sat_indices(&st).len().saturating_sub(1);
+                            st.sat_scroll = st.sat_scroll.saturating_add(2).min(max);
+                        }
+                        4 => {
+                            let max = st.eam_messages.len().saturating_sub(1);
+                            st.eam_scroll = st.eam_scroll.saturating_add(2).min(max);
+                        }
+                        6 => {
+                            let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                            let max = (alerts_rev.len() + fusions.len()).saturating_sub(1);
+                            st.alert_scroll = st.alert_scroll.saturating_add(2).min(max);
+                        }
                         _ => {}
                     }
                 }

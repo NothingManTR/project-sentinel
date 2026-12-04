@@ -36,7 +36,7 @@ fn clean_ais_str(val: &serde_json::Value) -> Option<String> {
 }
 
 fn country_from_mmsi(id: &str) -> &'static str {
-    let mid = if id.len() >= 3 { &id[0..3] } else { "" };
+    let mid = id.get(0..3).unwrap_or("");
     match mid {
         "271" => "Türkiye",
         "232" | "233" | "234" | "235" => "Birleşik Krallık",
@@ -116,7 +116,11 @@ fn parse_ais_value(
         .or_else(|| pos_rep["Longitude"].as_f64());
     let valid_coords = match (raw_lat, raw_lon) {
         (Some(la), Some(lo))
-            if la != 0.0 && lo != 0.0 && la.abs() <= 90.0 && lo.abs() <= 180.0 =>
+            if !(la == 0.0 && lo == 0.0)
+                && la.is_finite()
+                && lo.is_finite()
+                && la.abs() <= 90.0
+                && lo.abs() <= 180.0 =>
         {
             Some((la, lo))
         }
@@ -125,8 +129,13 @@ fn parse_ais_value(
 
     let (lat, lon, sog, cog, is_anchored) = if has_pos_report {
         let (la, lo) = valid_coords?;
-        let sog = pos_rep["Sog"].as_f64();
-        let cog = pos_rep["Cog"].as_f64();
+        // ITU-R M.1371: SOG 102.3 ve COG 360.0 "bilinmiyor" sentinel değerleridir
+        let sog = pos_rep["Sog"]
+            .as_f64()
+            .filter(|&s| s.is_finite() && (0.0..102.25).contains(&s));
+        let cog = pos_rep["Cog"]
+            .as_f64()
+            .filter(|&c| c.is_finite() && (0.0..360.0).contains(&c));
         let nav_status = pos_rep["NavigationalStatus"].as_u64();
         let anchored = matches!(nav_status, Some(1) | Some(5));
         if let Some(pc) = pos_cache.as_deref_mut() {
@@ -175,18 +184,12 @@ fn parse_ais_value(
     let mut vessel_class = None;
     let mut vtype = "Ticari Gemi".to_string();
 
-    if name_upper.starts_with("TCG ")
-        || name_upper.starts_with("TCG-")
-        || name_upper.starts_with("TCG")
-    {
+    if name_upper.starts_with("TCG") {
         is_military = true;
         operator_branch = Some("Türk Deniz Kuvvetleri".to_string());
         vessel_class = Some("DzKK Harp Gemisi (Fırkateyn/Korvet)".to_string());
         vtype = "Savaş Gemisi".to_string();
-    } else if name_upper.starts_with("TCSG ")
-        || name_upper.starts_with("TCSG-")
-        || name_upper.starts_with("TCSG")
-    {
+    } else if name_upper.starts_with("TCSG") {
         operator_branch = Some("Sahil Güvenlik Komutanlığı".to_string());
         vessel_class = Some("SG Arama Kurtarma / Karakol Botu".to_string());
         vtype = "Sahil Güvenlik".to_string();
@@ -304,9 +307,17 @@ impl AisStreamClient {
         let mut pos_cache: HashMap<String, LastVesselPos> = HashMap::new();
 
         let url = "wss://stream.aisstream.io/v0/stream";
+        let mut msg_count: u64 = 0;
+        let mut backoff_secs: u64 = 5;
         loop {
-            match connect_async(url).await {
-                Ok((mut ws_stream, _)) => {
+            let t0 = std::time::Instant::now();
+            match tokio::time::timeout(
+                tokio::time::Duration::from_secs(15),
+                connect_async(url),
+            )
+            .await
+            {
+                Ok(Ok((mut ws_stream, _))) => {
                     // AISStream Küresel BoundingBoxes: Tüm Dünya Okyanusları ve Stratejik Boğazlar
                     // (İstanbul/Çanakkale, Süveyş/Bab el-Mandep, Hürmüz, Malakka, Tayvan, Panama, Avrupa)
                     let sub_msg = json!({
@@ -317,39 +328,152 @@ impl AisStreamClient {
                         "FilterMessageTypes": ["PositionReport", "ShipStaticData"]
                     });
 
-                    if ws_stream
-                        .send(Message::Text(sub_msg.to_string()))
-                        .await
-                        .is_err()
-                    {
-                        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+                    if !matches!(
+                        tokio::time::timeout(
+                            tokio::time::Duration::from_secs(10),
+                            ws_stream.send(Message::Text(sub_msg.to_string())),
+                        )
+                        .await,
+                        Ok(Ok(()))
+                    ) {
+                        state.write().record_feed_err(
+                            "AISStream VHF",
+                            "WS abonelik gonderilemedi",
+                            t0.elapsed().as_millis() as u64,
+                        );
+                        tokio::time::sleep(tokio::time::Duration::from_secs(backoff_secs)).await;
+                        backoff_secs = (backoff_secs * 2).min(60);
                         continue;
                     }
 
-                    while let Some(msg_result) = ws_stream.next().await {
-                        let txt_opt = match msg_result {
-                            Ok(Message::Text(txt)) => Some(txt),
-                            Ok(Message::Binary(bin)) => String::from_utf8(bin).ok(),
-                            _ => None,
-                        };
+                    {
+                        let mut st = state.write();
+                        let sea_cnt = st.sea_targets.len();
+                        st.record_feed_ok("AISStream VHF", t0.elapsed().as_millis() as u64, sea_cnt);
+                    }
 
-                        if let Some(txt) = txt_opt {
-                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                                if let Some(track) =
-                                    parse_ais_value(&v, &mut static_cache, Some(&mut pos_cache))
-                                {
-                                    let mut st = state.write();
-                                    st.upsert_target(track);
-                                    st.total_events_received += 1;
+                    loop {
+                        match tokio::time::timeout(
+                            tokio::time::Duration::from_secs(60),
+                            ws_stream.next(),
+                        )
+                        .await
+                        {
+                            Ok(Some(Ok(Message::Text(txt)))) => {
+                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                                    if let Some(err) = v["error"].as_str() {
+                                        state.write().record_feed_err(
+                                            "AISStream VHF",
+                                            format!("API: {}", err),
+                                            0,
+                                        );
+                                        break;
+                                    }
+                                    if let Some(track) = parse_ais_value(
+                                        &v,
+                                        &mut static_cache,
+                                        Some(&mut pos_cache),
+                                    ) {
+                                        backoff_secs = 5;
+                                        msg_count = msg_count.wrapping_add(1);
+                                        let mut st = state.write();
+                                        st.upsert_target(track);
+                                        st.total_events_received += 1;
+                                        if msg_count.is_multiple_of(20) {
+                                            let sea_cnt = st.sea_targets.len();
+                                            st.record_feed_ok("AISStream VHF", 0, sea_cnt);
+                                        }
+                                    }
                                 }
                             }
+                            Ok(Some(Ok(Message::Binary(bin)))) => {
+                                if let Ok(txt) = String::from_utf8(bin) {
+                                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                                        if let Some(err) = v["error"].as_str() {
+                                            state.write().record_feed_err(
+                                                "AISStream VHF",
+                                                format!("API: {}", err),
+                                                0,
+                                            );
+                                            break;
+                                        }
+                                        if let Some(track) = parse_ais_value(
+                                            &v,
+                                            &mut static_cache,
+                                            Some(&mut pos_cache),
+                                        ) {
+                                            backoff_secs = 5;
+                                            msg_count = msg_count.wrapping_add(1);
+                                            let mut st = state.write();
+                                            st.upsert_target(track);
+                                            st.total_events_received += 1;
+                                            if msg_count.is_multiple_of(20) {
+                                                let sea_cnt = st.sea_targets.len();
+                                                st.record_feed_ok("AISStream VHF", 0, sea_cnt);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(Some(Ok(Message::Ping(p)))) => {
+                                if !matches!(
+                                    tokio::time::timeout(
+                                        tokio::time::Duration::from_secs(10),
+                                        ws_stream.send(Message::Pong(p)),
+                                    )
+                                    .await,
+                                    Ok(Ok(()))
+                                ) {
+                                    break;
+                                }
+                            }
+                            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break,
+                            Ok(Some(Err(e))) => {
+                                state.write().record_feed_err(
+                                    "AISStream VHF",
+                                    format!("WS okuma: {}", e),
+                                    0,
+                                );
+                                break;
+                            }
+                            Err(_)
+                                if !matches!(
+                                    tokio::time::timeout(
+                                        tokio::time::Duration::from_secs(10),
+                                        ws_stream.send(Message::Ping(Vec::new())),
+                                    )
+                                    .await,
+                                    Ok(Ok(()))
+                                ) =>
+                            {
+                                state.write().record_feed_err(
+                                    "AISStream VHF",
+                                    "WS veri zaman asimi",
+                                    0,
+                                );
+                                break;
+                            }
+                            _ => {}
                         }
                     }
                 }
+                Ok(Err(e)) => {
+                    state.write().record_feed_err(
+                        "AISStream VHF",
+                        format!("WS: {}", e),
+                        t0.elapsed().as_millis() as u64,
+                    );
+                }
                 Err(_) => {
-                    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+                    state.write().record_feed_err(
+                        "AISStream VHF",
+                        "WS baglanti zaman asimi",
+                        t0.elapsed().as_millis() as u64,
+                    );
                 }
             }
+            tokio::time::sleep(tokio::time::Duration::from_secs(backoff_secs)).await;
+            backoff_secs = (backoff_secs * 2).min(60);
         }
     }
 }
@@ -433,5 +557,13 @@ mod tests {
         });
         let t_cargo = parse_ais_message(&cargo_msg, &mut cache).unwrap();
         assert!(t_cargo.vessel_type.as_deref().unwrap().contains("Kargo"));
+
+        // Multi-byte UTF-8 MMSI_String must not panic in country_from_mmsi
+        let utf8_mmsi = json!({
+            "MetaData": { "MMSI_String": "ğüş", "latitude": 40.5, "longitude": 29.0 },
+            "Message": { "ShipStaticData": { "Name": "UTF8 VESSEL", "Type": 70 } }
+        });
+        let t_utf8 = parse_ais_message(&utf8_mmsi, &mut cache).unwrap();
+        assert_eq!(t_utf8.operator_country.as_deref(), Some("Uluslararası Bayrak"));
     }
 }

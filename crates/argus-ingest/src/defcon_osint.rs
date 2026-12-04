@@ -6,9 +6,11 @@ pub fn parse_defconlevel_html(html: &str) -> (Option<u8>, Vec<(String, u8)>) {
     let marker = "home-hero-eyebrow-level\">";
     if let Some(pos) = html.find(marker) {
         let rest = &html[pos + marker.len()..];
-        let end = rest.find('<').unwrap_or(rest.len().min(20));
-        let snippet = rest[..end].trim();
-        if let Some(num) = snippet.chars().find(|c| ('1'..='5').contains(c)) {
+        let bounded = match rest.find('<') {
+            Some(end) => &rest[..end],
+            None => rest,
+        };
+        if let Some(num) = bounded.trim().chars().take(20).find(|c| ('1'..='5').contains(c)) {
             overall = num.to_digit(10).map(|d| d as u8);
         }
     }
@@ -35,7 +37,7 @@ pub fn parse_defconlevel_html(html: &str) -> (Option<u8>, Vec<(String, u8)>) {
                 }
             }
         }
-        scan = &after[after.len().min(1)..];
+        scan = after;
         if commands.len() >= 14 {
             break;
         }
@@ -69,7 +71,9 @@ pub async fn fetch_osint_defcon(client: &reqwest::Client) -> Option<DefconStatus
 
     let (dl_overall, commands) = match dl_res {
         Ok(resp) if resp.status().is_success() => {
-            let txt = resp.text().await.unwrap_or_default();
+            let txt = crate::read_text_limited(resp, 2 * 1024 * 1024)
+                .await
+                .unwrap_or_default();
             parse_defconlevel_html(&txt)
         }
         _ => (None, Vec::new()),
@@ -77,7 +81,9 @@ pub async fn fetch_osint_defcon(client: &reqwest::Client) -> Option<DefconStatus
 
     let (pz_lvl, doughcon_index) = match pz_res {
         Ok(resp) if resp.status().is_success() => {
-            let txt = resp.text().await.unwrap_or_default();
+            let txt = crate::read_text_limited(resp, 1024 * 1024)
+                .await
+                .unwrap_or_default();
             parse_pizzint_json(&txt)
         }
         _ => (None, None),
@@ -114,5 +120,9 @@ mod tests {
 
         let pz = r#"{"success":true,"overall_index":142,"defcon_level":4}"#;
         assert_eq!(parse_pizzint_json(pz), (Some(4), Some(142)));
+
+        // Multi-byte UTF-8 boundary regression: must never panic
+        let utf8_html = "home-hero-eyebrow-level\">ğüşıöçğüşıöçğüşıöç3 title=\"EU - DEFCON ğüşı\" - DEFCON 2";
+        let _ = parse_defconlevel_html(utf8_html);
     }
 }

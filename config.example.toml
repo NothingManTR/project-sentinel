@@ -1,25 +1,44 @@
+# Project Sentinel v2 (argus-osint) Configuration Template
+# Copy to `config.toml` (git-ignored) and fill in optional keys as needed.
+# All 30+ core OSINT/ADS-B/SATINT/SIGINT/Cyber/Geo/POI/GLEIF feeds work out-of-the-box with ZERO keys!
+
+[ui]
+# Interface language: "en" (English) or "tr" (Turkish)
+# Can also be overridden via `--lang en|tr`, `ARGUS_LANG=en`, or live inside TUI with `Alt+G`
+language = "en"
+
 [station]
-callsign = "ARGUS-STATION"
-name = "Istanbul Tactical OSINT Node"
+callsign = "SENTINEL-01"
+name = "Tactical OSINT Operations Node"
 default_lat = 41.0082
 default_lon = 28.9784
 auto_ip_location = true
 
 [api_keys]
-shodan_key = "YOUR_SHODAN_API_KEY"
-aisstream_key = "YOUR_AISSTREAM_API_KEY"
-nasa_firms_key = "YOUR_NASA_FIRMS_KEY"
-gemini_key = ""
+# All API keys below are OPTIONAL (also configurable via ARGUS_* env vars):
+aisstream_key = ""         # Optional: live global AIS WebSocket (aisstream.io — free tier)
+nasa_firms_key = ""        # Optional: NASA FIRMS VIIRS thermal hotspots (free MAP_KEY)
+shodan_key = ""            # Optional: Shodan API (free InternetDB + RIPE BGP work without key)
+gemini_key = ""            # Optional: Google Gemini API for AI SITREP & Red-Cell analysis
 gemini_model = "gemini-3.8-flash"
-openweather_key = ""
-flightaware_key = ""
+ollama_url = ""            # Optional: local air-gapped Ollama URL (e.g. "http://127.0.0.1:11434")
+ollama_model = "llama3.1"
+openweather_key = ""       # Optional: OpenWeatherMap METAR/wind overlay
+flightaware_key = ""       # Optional: FlightAware AeroAPI (free hexdb.io works without key)
+local_adsb_url = ""        # Optional: local RTL-SDR dump1090/readsb aircraft.json URL
 
 [acled]
-email = "your_email@example.com"
-password = "YOUR_ACLED_PASSWORD"
+# Optional: ACLED credentials (GDELT kinetic conflict feed works out-of-the-box without credentials)
+email = ""
+password = ""
 token_url = "https://acleddata.com/oauth/token"
 api_url = "https://acleddata.com/api/acled/read"
 
 [audio]
 enabled = true
 volume = 0.5
+
+[notifications]
+desktop_enabled = true
+webhook_url = ""           # Optional: Discord/Slack/Generic webhook URL for critical alerts
+cooldown_secs = 300

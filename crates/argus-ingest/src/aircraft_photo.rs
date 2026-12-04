@@ -72,7 +72,7 @@ pub fn parse_planespotters_json(raw: &str) -> Option<(String, Option<String>)> {
         .thumbnail_large
         .or(first.thumbnail)
         .map(|i| i.src)
-        .filter(|u| u.starts_with("http"))?;
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
     Some((url, first.photographer))
 }
 
@@ -110,7 +110,9 @@ async fn query_airport_data(client: &Client, hex: &str) -> Option<FoundPhotoMeta
     }
     let parsed = resp.json::<AirportDataResp>().await.ok()?;
     let first = parsed.data.into_iter().next()?;
-    let image_url = first.image.filter(|u| u.starts_with("http"))?;
+    let image_url = first
+        .image
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
     Some(FoundPhotoMeta {
         image_url,
         photographer: first.photographer,
@@ -137,16 +139,11 @@ async fn download_image_bytes(client: &Client, url: &str) -> Option<Vec<u8>> {
     if !resp.status().is_success() {
         return None;
     }
-    if let Some(len) = resp.content_length() {
-        if len as usize > MAX_IMAGE_BYTES {
-            return None;
-        }
-    }
-    let bytes = resp.bytes().await.ok()?;
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+    let bytes = crate::read_bytes_limited(resp, MAX_IMAGE_BYTES).await.ok()?;
+    if bytes.is_empty() {
         return None;
     }
-    Some(bytes.to_vec())
+    Some(bytes)
 }
 
 /// ICAO 24-bit hex kodu üzerinden gerçek uçak fotoğrafını ve tescil bilgisini çeker
@@ -173,7 +170,10 @@ pub async fn fetch_aircraft_photo(icao24: &str) -> AircraftPhotoEntry {
 
     let mut photo_meta = ps_hex;
     if photo_meta.is_none() {
-        if let Some(r) = reg.as_deref() {
+        if let Some(r) = reg
+            .as_deref()
+            .filter(|s| !s.is_empty() && s.len() <= 16 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        {
             let ps_reg_url = format!("https://api.planespotters.net/pub/photos/reg/{}", r);
             photo_meta = query_planespotters(client, &ps_reg_url).await;
         }
