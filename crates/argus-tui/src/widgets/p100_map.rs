@@ -1643,6 +1643,51 @@ pub fn render_p100_map(frame: &mut Frame, area: Rect, state: &mut AppState) {
         }
     }
 
+    // SENTINEL v3: Geoparsed Public Telegram OSINT Pinleri (Cyan nokta)
+    if !state.telegram_posts.is_empty() {
+        let buf = frame.buffer_mut();
+        for tg in state.telegram_posts.iter().rev().take(24) {
+            if let (Some(la), Some(lo)) = (tg.lat, tg.lon) {
+                if let Some((px, py)) = to_screen(lo, la) {
+                    let col = if tg.is_breaking { TELETEXT_RED } else { TELETEXT_CYAN };
+                    put_overlay_str(buf, area, px, py, "◉", col, None, true);
+                }
+            }
+        }
+    }
+
+    // SENTINEL v3: Yüksek Öncelikli Çoklu-Alan Yakınsama (Convergence) Kart İşaretçileri
+    if !state.convergence_cards.is_empty() {
+        let buf = frame.buffer_mut();
+        for c in state.convergence_cards.iter().take(6) {
+            if let (Some(la), Some(lo)) = (c.lat, c.lon) {
+                if let Some((px, py)) = to_screen(lo, la) {
+                    let badge = format!("[C:{}]", c.score);
+                    put_overlay_str(
+                        buf,
+                        area,
+                        px,
+                        py,
+                        &badge,
+                        TELETEXT_BLACK,
+                        Some(if c.score >= 75 { TELETEXT_RED } else { TELETEXT_YELLOW }),
+                        true,
+                    );
+                }
+            }
+        }
+    }
+
+    // SENTINEL v3: Opsiyonel Açık Trafik CCTV Kamera Pinleri
+    if state.show_cctv_layer && !state.cctv_cameras.is_empty() {
+        let buf = frame.buffer_mut();
+        for cam in state.cctv_cameras.iter().take(48) {
+            if let Some((px, py)) = to_screen(cam.lon, cam.lat) {
+                put_overlay_str(buf, area, px, py, "▣", TELETEXT_GREEN, None, true);
+            }
+        }
+    }
+
     // Taktik Cetvel, Jeodezik Tehdit Halkasi, Mach ETA ve Radar Ufku LOS
     if let Some(ref ruler) = state.tactical_ruler {
         if let Some(r_km) = ruler.threat_ring_km {
@@ -2144,6 +2189,7 @@ mod tests {
             callsign: "TEST".to_string(),
             domain: Domain::Air,
             geo: GeoPoint::new(40.0, 29.0, Some(10000.0)),
+            alt_geom: None,
             speed_kts: Some(450.0),
             heading_deg: Some(hdg),
             vertical_rate_fpm: None,

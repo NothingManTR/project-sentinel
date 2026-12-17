@@ -273,6 +273,7 @@ mod tests {
                 callsign: format!("FORTE{}", i),
                 domain: Domain::Air,
                 geo: GeoPoint::new(48.8, 31.4, Some(12000.0)),
+                alt_geom: None,
                 speed_kts: Some(400.0),
                 heading_deg: Some(90.0),
                 vertical_rate_fpm: None,

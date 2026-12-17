@@ -539,6 +539,7 @@ mod tests {
             callsign: "VIPER01".to_string(),
             domain: Domain::Air,
             geo: GeoPoint::new(37.05, 35.40, Some(9144.0)),
+            alt_geom: None,
             speed_kts: Some(480.0),
             heading_deg: Some(135.0),
             vertical_rate_fpm: Some(1800.0),

@@ -1,3 +1,4 @@
+use argus_runtime::ArgusController;
 use super::App;
 use crate::audio::SoundEffect;
 use crate::widgets::command_palette::build_palette_entries;
@@ -12,14 +13,14 @@ impl App {
             return;
         }
 
-        let mut st = self.state.write();
+        let mut st = self.ctrl.state.write();
 
         // 0. Komut Paleti (Ctrl+K) — herhangi bir ekrandan ac/kapa (U-1)
         if modifiers.contains(KeyModifiers::CONTROL) && matches!(code, KeyCode::Char('k') | KeyCode::Char('K')) {
             st.command_palette.is_open = !st.command_palette.is_open;
             st.command_palette.query.clear();
             st.command_palette.selected_idx = 0;
-            self.audio.play(SoundEffect::Click);
+            self.ctrl.audio.play(SoundEffect::Click);
             return;
         }
 
@@ -28,7 +29,7 @@ impl App {
                 KeyCode::Esc => {
                     st.command_palette.is_open = false;
                     st.command_palette.query.clear();
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Up => {
                     st.command_palette.selected_idx =
@@ -51,7 +52,7 @@ impl App {
                         .min(entries.len().saturating_sub(1));
                     if let Some(entry) = entries.into_iter().nth(idx) {
                         self.execute_palette_command(&mut st, entry.command);
-                        self.audio.play(SoundEffect::Blip);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                     }
                 }
                 KeyCode::Char(c)
@@ -72,11 +73,11 @@ impl App {
             match code {
                 KeyCode::Esc => {
                     st.analyst_bar_active = false;
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Enter => {
-                    Self::execute_analyst_query(&mut st);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::execute_analyst_query(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Backspace => {
                     st.analyst_input.pop();
@@ -98,7 +99,7 @@ impl App {
             match code {
                 KeyCode::Esc => {
                     st.vault_search_active = false;
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Up => {
                     st.vault_search_selected = st.vault_search_selected.saturating_sub(1);
@@ -109,8 +110,8 @@ impl App {
                 }
                 KeyCode::Enter => {
                     let idx = st.vault_search_selected;
-                    Self::select_vault_hit(&mut st, idx);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::select_vault_hit(&mut st, idx);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Backspace => {
                     st.vault_search_query.pop();
@@ -131,18 +132,18 @@ impl App {
 
         // 1. Eğer diyalog açıksa (AI soru + çok-turlu takip sorusu dahil) etkileşimleri yönet
         if st.is_dialog_open {
-            let is_ai_dialog = Self::is_ai_dialog_title(&st.dialog_title);
+            let is_ai_dialog = ArgusController::is_ai_dialog_title(&st.dialog_title);
             if is_ai_dialog && st.ai_prompt_input_active {
                 match code {
                     KeyCode::Esc => {
                         st.ai_prompt_input_active = false;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                     }
                     KeyCode::Enter => {
                         st.ai_mode = 3;
                         st.ai_prompt_input_active = false;
-                        Self::spawn_ai_sitrep(&self.state, &mut st, true);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, true);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                     }
                     KeyCode::Backspace => {
                         st.ai_custom_prompt.pop();
@@ -163,13 +164,13 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.ai_followup_input_active = false;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                     }
                     KeyCode::Enter => {
                         let q = std::mem::take(&mut st.ai_followup_input);
                         st.ai_followup_input_active = false;
-                        Self::spawn_ai_followup(&self.state, &mut st, q);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::spawn_ai_followup(&self.ctrl.state, &mut st, q);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                     }
                     KeyCode::Backspace => {
                         st.ai_followup_input.pop();
@@ -191,29 +192,29 @@ impl App {
                     st.ai_prompt_input_active = false;
                     st.ai_followup_input_active = false;
                     st.close_dialog();
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Char('s') if modifiers.contains(KeyModifiers::CONTROL) => {
                     if let Some(path) = st.save_dialog_to_markdown() {
                         st.dialog_content.push(format!("[*] DOSYAYA KAYDEDILDI: {}", path));
                     }
-                    self.audio.play(SoundEffect::Blip);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Char('k') | KeyCode::Char('K') => {
                     if let Some(path) = st.save_dialog_to_markdown() {
                         st.dialog_content.push(format!("[*] DOSYAYA KAYDEDILDI: {}", path));
                     }
-                    self.audio.play(SoundEffect::Blip);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Char('h') | KeyCode::Char('H') => {
                     if let Some(path) = st.export_html_briefing_deck() {
                         st.dialog_content.push(format!("[*] HTML BRIFING KAYDEDILDI: {}", path));
                     }
-                    self.audio.play(SoundEffect::Blip);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Char('e') | KeyCode::Char('E') => {
-                    Self::append_dialog_to_notepad(&mut st);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::append_dialog_to_notepad(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Char(c) if is_ai_dialog && (('1'..='3').contains(&c) || c == '5' || c == '6') => {
                     let m = match c {
@@ -222,23 +223,23 @@ impl App {
                         _ => (c as usize) - ('1' as usize),
                     };
                     st.ai_mode = m;
-                    Self::spawn_ai_sitrep(&self.state, &mut st, true);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, true);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Char('4') if is_ai_dialog => {
                     st.ai_mode = 3;
                     st.ai_followup_input_active = false;
                     st.ai_prompt_input_active = true;
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Char('f') | KeyCode::Char('F') if is_ai_dialog => {
                     st.ai_prompt_input_active = false;
                     st.ai_followup_input_active = true;
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Char('r') | KeyCode::Char('R') if is_ai_dialog => {
-                    Self::spawn_ai_sitrep(&self.state, &mut st, true);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, true);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Up => st.dialog_scroll = st.dialog_scroll.saturating_sub(1),
                 KeyCode::Down => st.dialog_scroll = st.dialog_scroll.saturating_add(1),
@@ -254,13 +255,13 @@ impl App {
             match code {
                 KeyCode::Esc => {
                     st.geoint_goto_active = false;
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Enter => {
-                    if Self::apply_geoint_goto(&mut st) {
-                        self.audio.play(SoundEffect::Blip);
+                    if ArgusController::apply_geoint_goto(&mut st) {
+                        self.ctrl.audio.play(SoundEffect::Blip);
                     } else {
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                     }
                 }
                 KeyCode::Backspace => {
@@ -285,13 +286,13 @@ impl App {
                 KeyCode::Esc => {
                     st.search_query.clear();
                     st.is_search_active = false;
-                    Self::sync_active_view_after_search(&mut st);
-                    self.audio.play(SoundEffect::Click);
+                    ArgusController::sync_active_view_after_search(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 }
                 KeyCode::Enter => {
                     st.is_search_active = false;
-                    Self::sync_active_view_after_search(&mut st);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::sync_active_view_after_search(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
                 KeyCode::Backspace => {
                     st.search_query.pop();
@@ -314,7 +315,7 @@ impl App {
             || (modifiers.contains(KeyModifiers::CONTROL) && matches!(code, KeyCode::Char('f') | KeyCode::Char('F')))
         {
             st.is_search_active = true;
-            self.audio.play(SoundEffect::Click);
+            self.ctrl.audio.play(SoundEffect::Click);
             return;
         }
 
@@ -323,19 +324,19 @@ impl App {
             if let KeyCode::Char(c) = code {
                 if ('1'..='6').contains(&c) {
                     if let Some(opt) = argus_core::theme::SensorOptics::from_digit((c as u8) - b'0') {
-                        Self::set_sensor_optics(&mut st, opt);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::set_sensor_optics(&mut st, opt);
+                        self.ctrl.audio.play(SoundEffect::Click);
                     }
                     return;
                 }
                 if matches!(c, 'l' | 'L') {
-                    Self::cycle_dashboard_layout(&mut st);
-                    self.audio.play(SoundEffect::Click);
+                    ArgusController::cycle_dashboard_layout(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
                 if matches!(c, 'g' | 'G') {
-                    Self::toggle_language(&mut st);
-                    self.audio.play(SoundEffect::Click);
+                    ArgusController::toggle_language(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
             }
@@ -344,22 +345,22 @@ impl App {
             match code {
                 KeyCode::Char('b') | KeyCode::Char('B') => {
                     self.add_selected_to_case(&mut st);
-                    self.audio.play(SoundEffect::Blip);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                     return;
                 }
                 KeyCode::Char('w') | KeyCode::Char('W') => {
                     st.set_view(ActiveView::Workbench);
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
                 KeyCode::Char('g') | KeyCode::Char('G') => {
                     self.open_vault_search(&mut st);
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
                 KeyCode::Char('n') | KeyCode::Char('N') if st.active_view != ActiveView::Notepad => {
-                    Self::toggle_nav_rail(&mut st);
-                    self.audio.play(SoundEffect::Click);
+                    ArgusController::toggle_nav_rail(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
                 _ => {}
@@ -368,50 +369,50 @@ impl App {
 
         // 3. F-Tuşları ile Çalışma Alanı Değiştirme (Global Kısayollar)
         match code {
-            KeyCode::F(1) => { st.set_view(ActiveView::Dashboard); self.audio.play(SoundEffect::Click); return; }
-            KeyCode::F(2) => { st.set_view(ActiveView::Geoint); self.audio.play(SoundEffect::Click); return; }
+            KeyCode::F(1) => { st.set_view(ActiveView::Dashboard); self.ctrl.audio.play(SoundEffect::Click); return; }
+            KeyCode::F(2) => { st.set_view(ActiveView::Geoint); self.ctrl.audio.play(SoundEffect::Click); return; }
             KeyCode::F(3) => {
                 st.set_view(ActiveView::AirTracks);
                 st.sync_air_selection();
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
                 return;
             }
             KeyCode::F(4) => {
                 st.set_view(ActiveView::SeaTracks);
-                Self::sync_sea_selection(&mut st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::sync_sea_selection(&mut st);
+                self.ctrl.audio.play(SoundEffect::Click);
                 return;
             }
             KeyCode::F(5) => {
                 if st.active_view == ActiveView::Notepad {
-                    Self::run_notepad_action(&mut st, 1);
-                    self.audio.play(SoundEffect::Click);
+                    ArgusController::run_notepad_action(&mut st, 1);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 } else {
                     st.set_view(ActiveView::Sigint);
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
             }
-            KeyCode::F(6) => { st.set_view(ActiveView::Osint); self.audio.play(SoundEffect::Click); return; }
-            KeyCode::F(7) => { st.set_view(ActiveView::Cyberint); self.audio.play(SoundEffect::Click); return; }
-            KeyCode::F(8) => { st.set_view(ActiveView::Satint); self.audio.play(SoundEffect::Click); return; }
-            KeyCode::F(9) => { st.set_view(ActiveView::Masint); self.audio.play(SoundEffect::Click); return; }
+            KeyCode::F(6) => { st.set_view(ActiveView::Osint); self.ctrl.audio.play(SoundEffect::Click); return; }
+            KeyCode::F(7) => { st.set_view(ActiveView::Cyberint); self.ctrl.audio.play(SoundEffect::Click); return; }
+            KeyCode::F(8) => { st.set_view(ActiveView::Satint); self.ctrl.audio.play(SoundEffect::Click); return; }
+            KeyCode::F(9) => { st.set_view(ActiveView::Masint); self.ctrl.audio.play(SoundEffect::Click); return; }
             KeyCode::F(10) => {
                 st.set_view(ActiveView::Notepad);
                 st.refresh_notepad_files();
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
                 return;
             }
-            KeyCode::F(11) => { st.set_view(ActiveView::Calculator); self.audio.play(SoundEffect::Click); return; }
+            KeyCode::F(11) => { st.set_view(ActiveView::Calculator); self.ctrl.audio.play(SoundEffect::Click); return; }
             KeyCode::F(12) => {
                 st.set_view(ActiveView::SystemOps);
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
                 return;
             }
             KeyCode::Char('?') if !(st.active_view == ActiveView::Notepad && !st.notepad.focus_sidebar) => {
-                Self::open_help_dialog(&mut st);
-                self.audio.play(SoundEffect::Blip);
+                ArgusController::open_help_dialog(&mut st);
+                self.ctrl.audio.play(SoundEffect::Blip);
                 return;
             }
             _ => {}
@@ -423,7 +424,7 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up => {
@@ -456,34 +457,44 @@ impl App {
                         let r = st.ach_cursor_row;
                         let c = st.ach_cursor_col;
                         self.workbench_toggle_ach_cell(&mut st, r, c);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('a') | KeyCode::Char('A') => {
                         self.workbench_cycle_admiralty(&mut st, true);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('1') => {
                         self.workbench_cycle_admiralty(&mut st, false);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('n') | KeyCode::Char('N') => {
                         self.workbench_new_case(&mut st);
-                        self.audio.play(SoundEffect::Blip);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('e') | KeyCode::Char('E') => {
                         self.workbench_export_icd203(&mut st);
-                        self.audio.play(SoundEffect::Blip);
+                        self.ctrl.audio.play(SoundEffect::Blip);
+                        return;
+                    }
+                    KeyCode::Char('v') | KeyCode::Char('V') => {
+                        ArgusController::run_claim_verification(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Blip);
+                        return;
+                    }
+                    KeyCode::Char('o') | KeyCode::Char('O') => {
+                        self.spawn_oi_forecast(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('[') => {
                         st.active_ach_case_idx = st.active_ach_case_idx.saturating_sub(1);
                         st.ach_cursor_row = 0;
                         st.ach_cursor_col = 0;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(']') => {
@@ -491,7 +502,7 @@ impl App {
                         st.active_ach_case_idx = (st.active_ach_case_idx + 1).min(max_c);
                         st.ach_cursor_row = 0;
                         st.ach_cursor_col = 0;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('q') | KeyCode::Char('Q') => {
@@ -505,7 +516,7 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up => {
@@ -518,18 +529,18 @@ impl App {
                         return;
                     }
                     KeyCode::Char(' ') => {
-                        Self::system_ops_toggle_pause(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::system_ops_toggle_pause(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('r') | KeyCode::Char('R') => {
-                        Self::system_ops_refresh_selected(&mut st);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::system_ops_refresh_selected(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('a') | KeyCode::Char('A') => {
-                        Self::system_ops_refresh_all(&mut st);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::system_ops_refresh_all(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('q') | KeyCode::Char('Q') => {
@@ -542,18 +553,18 @@ impl App {
             ActiveView::Graph => {
                 match code {
                     KeyCode::Esc | KeyCode::Char('l') | KeyCode::Char('L') => {
-                        Self::toggle_graph_view(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::toggle_graph_view(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('1') => {
                         st.graph_max_hops = 1;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('2') => {
                         st.graph_max_hops = 2;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up => {
@@ -566,18 +577,18 @@ impl App {
                     }
                     KeyCode::Enter => {
                         let idx = st.graph_selected_edge;
-                        Self::graph_pivot_edge(&mut st, idx);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::graph_pivot_edge(&mut st, idx);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('s') | KeyCode::Char('S') => {
-                        Self::export_ontology_stix(&mut st);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::export_ontology_stix(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('t') | KeyCode::Char('T') => {
-                        Self::cycle_sensor_optics(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::cycle_sensor_optics(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('q') | KeyCode::Char('Q') => {
@@ -590,29 +601,29 @@ impl App {
             ActiveView::Cockpit => {
                 match code {
                     KeyCode::Esc | KeyCode::Char('k') | KeyCode::Char('K') => {
-                        Self::toggle_cockpit(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::toggle_cockpit(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Down => {
-                        Self::cycle_cockpit_target(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::cycle_cockpit_target(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('t') | KeyCode::Char('T') => {
-                        Self::cycle_sensor_optics(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::cycle_sensor_optics(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('y') | KeyCode::Char('Y') => {
-                        Self::cycle_nearby_radius(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::cycle_nearby_radius(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(':') => {
                         st.analyst_bar_active = true;
                         st.analyst_input.clear();
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('q') | KeyCode::Char('Q') => {
@@ -626,35 +637,35 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(c) if ('1'..='6').contains(&c) => {
-                        Self::apply_air_filter(&mut st, (c as usize) - ('1' as usize));
+                        ArgusController::apply_air_filter(&mut st, (c as usize) - ('1' as usize));
                         st.sync_air_selection();
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up => {
-                        let max_pos = Self::visible_air_count(&mut st).saturating_sub(1);
+                        let max_pos = ArgusController::visible_air_count(&mut st).saturating_sub(1);
                         st.air_scroll = st.air_scroll.min(max_pos).saturating_sub(1);
                         st.sync_air_selection();
                         return;
                     }
                     KeyCode::Down => {
-                        let max_pos = Self::visible_air_count(&mut st).saturating_sub(1);
+                        let max_pos = ArgusController::visible_air_count(&mut st).saturating_sub(1);
                         st.air_scroll = st.air_scroll.saturating_add(1).min(max_pos);
                         st.sync_air_selection();
                         return;
                     }
                     KeyCode::PageUp => {
-                        let max_pos = Self::visible_air_count(&mut st).saturating_sub(1);
+                        let max_pos = ArgusController::visible_air_count(&mut st).saturating_sub(1);
                         st.air_scroll = st.air_scroll.min(max_pos).saturating_sub(10);
                         st.sync_air_selection();
                         return;
                     }
                     KeyCode::PageDown => {
-                        let max_pos = Self::visible_air_count(&mut st).saturating_sub(1);
+                        let max_pos = ArgusController::visible_air_count(&mut st).saturating_sub(1);
                         st.air_scroll = st.air_scroll.saturating_add(10).min(max_pos);
                         st.sync_air_selection();
                         return;
@@ -662,8 +673,8 @@ impl App {
                     KeyCode::Enter => {
                         let idx = st.air_scroll;
                         if let Some(t) = st.aircraft_at_visible(idx).cloned() {
-                            Self::open_air_target_dossier(&mut st, &t);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::open_air_target_dossier(&mut st, &t);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         return;
                     }
@@ -674,42 +685,42 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
-                    KeyCode::Char('1') => { st.sea_filter = 0; st.sea_scroll = 0; Self::sync_sea_selection(&mut st); self.audio.play(SoundEffect::Click); return; }
-                    KeyCode::Char('2') => { st.sea_filter = 1; st.sea_scroll = 0; Self::sync_sea_selection(&mut st); self.audio.play(SoundEffect::Click); return; }
-                    KeyCode::Char('3') => { st.sea_filter = 2; st.sea_scroll = 0; Self::sync_sea_selection(&mut st); self.audio.play(SoundEffect::Click); return; }
-                    KeyCode::Char('4') => { st.sea_filter = 3; st.sea_scroll = 0; Self::sync_sea_selection(&mut st); self.audio.play(SoundEffect::Click); return; }
+                    KeyCode::Char('1') => { st.sea_filter = 0; st.sea_scroll = 0; ArgusController::sync_sea_selection(&mut st); self.ctrl.audio.play(SoundEffect::Click); return; }
+                    KeyCode::Char('2') => { st.sea_filter = 1; st.sea_scroll = 0; ArgusController::sync_sea_selection(&mut st); self.ctrl.audio.play(SoundEffect::Click); return; }
+                    KeyCode::Char('3') => { st.sea_filter = 2; st.sea_scroll = 0; ArgusController::sync_sea_selection(&mut st); self.ctrl.audio.play(SoundEffect::Click); return; }
+                    KeyCode::Char('4') => { st.sea_filter = 3; st.sea_scroll = 0; ArgusController::sync_sea_selection(&mut st); self.ctrl.audio.play(SoundEffect::Click); return; }
                     KeyCode::Up => {
-                        let max_pos = Self::visible_sea_indices(&mut st).len().saturating_sub(1);
+                        let max_pos = ArgusController::visible_sea_indices(&mut st).len().saturating_sub(1);
                         st.sea_scroll = st.sea_scroll.min(max_pos).saturating_sub(1);
-                        Self::sync_sea_selection(&mut st);
+                        ArgusController::sync_sea_selection(&mut st);
                         return;
                     }
                     KeyCode::Down => {
-                        let max_pos = Self::visible_sea_indices(&mut st).len().saturating_sub(1);
+                        let max_pos = ArgusController::visible_sea_indices(&mut st).len().saturating_sub(1);
                         st.sea_scroll = st.sea_scroll.saturating_add(1).min(max_pos);
-                        Self::sync_sea_selection(&mut st);
+                        ArgusController::sync_sea_selection(&mut st);
                         return;
                     }
                     KeyCode::PageUp => {
-                        let max_pos = Self::visible_sea_indices(&mut st).len().saturating_sub(1);
+                        let max_pos = ArgusController::visible_sea_indices(&mut st).len().saturating_sub(1);
                         st.sea_scroll = st.sea_scroll.min(max_pos).saturating_sub(10);
-                        Self::sync_sea_selection(&mut st);
+                        ArgusController::sync_sea_selection(&mut st);
                         return;
                     }
                     KeyCode::PageDown => {
-                        let max_pos = Self::visible_sea_indices(&mut st).len().saturating_sub(1);
+                        let max_pos = ArgusController::visible_sea_indices(&mut st).len().saturating_sub(1);
                         st.sea_scroll = st.sea_scroll.saturating_add(10).min(max_pos);
-                        Self::sync_sea_selection(&mut st);
+                        ArgusController::sync_sea_selection(&mut st);
                         return;
                     }
                     KeyCode::Enter => {
                         let idx = st.sea_scroll;
-                        if let Some(t) = Self::vessel_at_visible(&mut st, idx) {
-                            Self::open_sea_target_dossier(&mut st, &t);
-                            self.audio.play(SoundEffect::Blip);
+                        if let Some(t) = ArgusController::vessel_at_visible(&mut st, idx) {
+                            ArgusController::open_sea_target_dossier(&mut st, &t);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         return;
                     }
@@ -720,28 +731,28 @@ impl App {
                 if modifiers.contains(KeyModifiers::CONTROL) {
                     match code {
                         KeyCode::Char('s') | KeyCode::Char('S') => {
-                            Self::run_notepad_action(&mut st, 0);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::run_notepad_action(&mut st, 0);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                             return;
                         }
                         KeyCode::Char('t') | KeyCode::Char('T') => {
-                            Self::run_notepad_action(&mut st, 2);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::run_notepad_action(&mut st, 2);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                             return;
                         }
                         KeyCode::Char('n') | KeyCode::Char('N') => {
-                            Self::run_notepad_action(&mut st, 3);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::run_notepad_action(&mut st, 3);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                             return;
                         }
                         KeyCode::Char('h') | KeyCode::Char('H') => {
-                            Self::run_notepad_action(&mut st, 4);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::run_notepad_action(&mut st, 4);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                             return;
                         }
                         KeyCode::Char('d') | KeyCode::Char('D') => {
-                            Self::run_notepad_action(&mut st, 5);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::run_notepad_action(&mut st, 5);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                             return;
                         }
                         _ => {}
@@ -750,27 +761,27 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Tab | KeyCode::BackTab => {
                         st.notepad.focus_sidebar = !st.notepad.focus_sidebar;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('A') if st.notepad.focus_sidebar => {
-                        Self::spawn_ai_sitrep(&self.state, &mut st, false);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, false);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Delete if st.notepad.focus_sidebar => {
-                        Self::run_notepad_action(&mut st, 5);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::run_notepad_action(&mut st, 5);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => {
                         if st.notepad.focus_sidebar {
-                            let matched = Self::filtered_notepad_indices(&st);
+                            let matched = ArgusController::filtered_notepad_indices(&st);
                             if !matched.is_empty() {
                                 let cur_pos = matched
                                     .iter()
@@ -810,7 +821,7 @@ impl App {
                         let idx = st.notepad.selected_file_idx;
                         st.select_notepad_file(idx);
                         st.notepad.focus_sidebar = false;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(c)
@@ -838,12 +849,12 @@ impl App {
                     match code {
                         KeyCode::Esc => {
                             st.set_view(ActiveView::Dashboard);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                             return;
                         }
                         KeyCode::Tab => {
                             st.suncalc.tab_mode = 0;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                             return;
                         }
                         KeyCode::Char('+') | KeyCode::Char('=') => {
@@ -872,13 +883,13 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Tab => {
                         st.calculator.conv_mode = (st.calculator.conv_mode + 1) % 4;
                         st.calc_convert();
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Backspace => {
@@ -893,7 +904,7 @@ impl App {
                         }
                         st.calculator.conv_input = st.calculator.display.clone();
                         st.calc_convert();
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(c)
@@ -903,7 +914,7 @@ impl App {
                                 || matches!(c, '.' | '+' | '-' | '*' | '/' | '=' | 'c' | 'C')) =>
                     {
                         st.calc_input_char(c);
-                        self.audio.play(if c == '=' {
+                        self.ctrl.audio.play(if c == '=' {
                             SoundEffect::Blip
                         } else {
                             SoundEffect::Click
@@ -912,7 +923,7 @@ impl App {
                     }
                     KeyCode::Enter => {
                         st.calc_input_char('=');
-                        self.audio.play(SoundEffect::Blip);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     _ => {}
@@ -922,13 +933,13 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(c) if ('0'..='5').contains(&c) => {
                         let cat = (c as usize) - ('0' as usize);
-                        Self::apply_osint_category(&mut st, cat);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::apply_osint_category(&mut st, cat);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
@@ -939,35 +950,35 @@ impl App {
                             _ => 10,
                         };
                         if st.news_filter == 5 {
-                            let filtered = Self::filtered_acled_indices(&st);
+                            let filtered = ArgusController::filtered_acled_indices(&st);
                             let max_pos = filtered.len().saturating_sub(1);
-                            let next_pos = Self::step_scroll(st.news_scroll, delta, max_pos);
+                            let next_pos = ArgusController::step_scroll(st.news_scroll, delta, max_pos);
                             let orig_idx = filtered.get(next_pos).copied().unwrap_or(0);
-                            Self::select_item_for_inspector(&mut st, 52, orig_idx);
+                            ArgusController::select_item_for_inspector(&mut st, 52, orig_idx);
                             st.news_scroll = next_pos;
                         } else {
-                            let filtered = Self::filtered_news_indices(&st);
+                            let filtered = ArgusController::filtered_news_indices(&st);
                             let max_pos = filtered.len().saturating_sub(1);
-                            let next_pos = Self::step_scroll(st.news_scroll, delta, max_pos);
+                            let next_pos = ArgusController::step_scroll(st.news_scroll, delta, max_pos);
                             st.news_scroll = next_pos;
                             let orig_idx = filtered.get(next_pos).copied().unwrap_or(0);
-                            Self::select_item_for_inspector(&mut st, 1, orig_idx);
+                            ArgusController::select_item_for_inspector(&mut st, 1, orig_idx);
                         }
                         return;
                     }
                     KeyCode::Enter => {
                         if st.news_filter == 5 {
-                            let filtered = Self::filtered_acled_indices(&st);
+                            let filtered = ArgusController::filtered_acled_indices(&st);
                             if let Some(&idx) = filtered.get(st.news_scroll.min(filtered.len().saturating_sub(1))) {
-                                if Self::open_item_dossier(&mut st, 52, idx) {
-                                    self.audio.play(SoundEffect::Blip);
+                                if ArgusController::open_item_dossier(&mut st, 52, idx) {
+                                    self.ctrl.audio.play(SoundEffect::Blip);
                                 }
                             }
                         } else {
-                            let filtered = Self::filtered_news_indices(&st);
+                            let filtered = ArgusController::filtered_news_indices(&st);
                             if let Some(&orig_idx) = filtered.get(st.news_scroll.min(filtered.len().saturating_sub(1))) {
-                                if Self::open_item_dossier(&mut st, 1, orig_idx) {
-                                    self.audio.play(SoundEffect::Blip);
+                                if ArgusController::open_item_dossier(&mut st, 1, orig_idx) {
+                                    self.ctrl.audio.play(SoundEffect::Blip);
                                 }
                             }
                         }
@@ -981,27 +992,27 @@ impl App {
                     match code {
                         KeyCode::Esc => {
                             st.set_view(ActiveView::Dashboard);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                             return;
                         }
                         KeyCode::Char('1') | KeyCode::Char('w') | KeyCode::Char('W') => {
                             st.sigint_sub_tab = 0;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                             return;
                         }
                         KeyCode::Left | KeyCode::Up => {
                             self.step_world_radio(&mut st, -1);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                             return;
                         }
                         KeyCode::Right | KeyCode::Down => {
                             self.step_world_radio(&mut st, 1);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                             return;
                         }
                         KeyCode::Char('s') | KeyCode::Char('S') | KeyCode::Enter => {
                             self.toggle_world_radio_audio(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                             return;
                         }
                         _ => {}
@@ -1012,14 +1023,14 @@ impl App {
                         KeyCode::Esc => {
                             st.sdr_freq_input_active = false;
                             st.sdr_freq_input.clear();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         KeyCode::Enter => {
                             if let Ok(freq) = st.sdr_freq_input.trim().parse::<f64>() {
                                 if (100.0..=30000.0).contains(&freq) {
                                     st.current_frequency_khz = freq;
                                     st.live_status = format!("SDR FREKANS: {:.1} kHz {}", freq, st.sdr_mode);
-                                    self.audio.play(SoundEffect::Blip);
+                                    self.ctrl.audio.play(SoundEffect::Blip);
                                 }
                             }
                             st.sdr_freq_input_active = false;
@@ -1043,18 +1054,18 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('w') | KeyCode::Char('W') => {
                         st.sigint_sub_tab = 1;
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('f') | KeyCode::Char('F') => {
                         st.sdr_freq_input_active = true;
                         st.sdr_freq_input.clear();
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('u') | KeyCode::Char('U') => {
@@ -1065,18 +1076,18 @@ impl App {
                             _ => "USB",
                         }
                         .to_string();
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('v') | KeyCode::Char('V') => {
-                        Self::toggle_sdr_record(&mut st);
-                        self.audio.play(SoundEffect::Blip);
+                        ArgusController::toggle_sdr_record(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('s') | KeyCode::Char('S') => {
                         st.is_radio_playing = !st.is_radio_playing;
-                        Self::sync_radio_state(&self.audio, &st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::sync_radio_state(&self.ctrl.audio, &st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('l') | KeyCode::Char('L') => {
@@ -1086,22 +1097,22 @@ impl App {
                         } else {
                             "ALICI KILITLI: Secili alicida uzun sureli baglanti denenecek".to_string()
                         };
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('t') | KeyCode::Char('T') => {
-                        Self::toggle_sdr_scanner(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::toggle_sdr_scanner(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('x') | KeyCode::Char('X') => {
-                        Self::toggle_sdr_vox(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::toggle_sdr_vox(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char('c') | KeyCode::Char('C') => {
-                        Self::toggle_sdr_cw(&mut st);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::toggle_sdr_cw(&mut st);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(d) if ('1'..='9').contains(&d) => {
@@ -1109,13 +1120,13 @@ impl App {
                         if let Some((freq, mode)) = st.radio_presets.get(idx).map(|p| (p.frequency_khz, p.mode.clone())) {
                             st.current_frequency_khz = freq;
                             st.sdr_mode = mode;
-                            Self::sync_radio_state(&self.audio, &st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::sync_radio_state(&self.ctrl.audio, &st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         return;
                     }
                     KeyCode::Char('n') | KeyCode::Char('N') => {
-                        let filtered = Self::filtered_sdr_indices(&st);
+                        let filtered = ArgusController::filtered_sdr_indices(&st);
                         if !filtered.is_empty() {
                             let next_pos = filtered
                                 .iter()
@@ -1124,13 +1135,13 @@ impl App {
                                 .unwrap_or(0);
                             st.active_sdr_idx = filtered[next_pos];
                             st.sdr_scroll = next_pos;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         return;
                     }
                     KeyCode::Tab | KeyCode::BackTab => {
                         st.sigint_focus = if st.sigint_focus == 0 { 1 } else { 0 };
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => {
@@ -1143,7 +1154,7 @@ impl App {
                             _ => isize::MAX / 2,
                         };
                         if st.sigint_focus == 0 {
-                            let filtered_len = Self::filtered_sdr_indices(&st).len();
+                            let filtered_len = ArgusController::filtered_sdr_indices(&st).len();
                             let max = filtered_len.saturating_sub(1) as isize;
                             st.sdr_scroll = (st.sdr_scroll as isize).saturating_add(step).clamp(0, max) as usize;
                         } else {
@@ -1156,19 +1167,19 @@ impl App {
                     }
                     KeyCode::Enter => {
                         if st.sigint_focus == 0 {
-                            let filtered = Self::filtered_sdr_indices(&st);
+                            let filtered = ArgusController::filtered_sdr_indices(&st);
                             if let Some(&real_idx) = filtered.get(st.sdr_scroll) {
                                 st.active_sdr_idx = real_idx;
                                 if !st.is_radio_playing {
                                     st.is_radio_playing = true;
-                                    Self::sync_radio_state(&self.audio, &st);
+                                    ArgusController::sync_radio_state(&self.ctrl.audio, &st);
                                 }
-                                self.audio.play(SoundEffect::Blip);
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         } else {
                             let idx = st.eam_scroll;
-                            if Self::open_item_dossier(&mut st, 30, idx) {
-                                self.audio.play(SoundEffect::Blip);
+                            if ArgusController::open_item_dossier(&mut st, 30, idx) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         return;
@@ -1180,13 +1191,13 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Char(c) if ('1'..='5').contains(&c) => {
                         let tab = (c as usize) - ('1' as usize);
-                        Self::apply_masint_tab(&mut st, tab);
-                        self.audio.play(SoundEffect::Click);
+                        ArgusController::apply_masint_tab(&mut st, tab);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
@@ -1197,15 +1208,15 @@ impl App {
                             _ => 10,
                         };
                         if st.masint_tab == 4 {
-                            let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                            let (alerts_rev, fusions) = ArgusController::filtered_alerts_and_fusions(&st);
                             let a_len = alerts_rev.len();
                             let total = a_len + fusions.len();
                             let max_pos = total.saturating_sub(1);
-                            st.alert_scroll = Self::step_scroll(st.alert_scroll, delta, max_pos);
+                            st.alert_scroll = ArgusController::step_scroll(st.alert_scroll, delta, max_pos);
                             if let Some(&orig_idx) = alerts_rev.get(st.alert_scroll) {
-                                let _ = Self::handle_alert_click(&mut st, orig_idx, false);
+                                let _ = ArgusController::handle_alert_click(&mut st, orig_idx, false);
                             } else if let Some(&fc_idx) = fusions.get(st.alert_scroll.saturating_sub(a_len)) {
-                                let _ = Self::focus_fusion_cluster(&mut st, fc_idx, false);
+                                let _ = ArgusController::focus_fusion_cluster(&mut st, fc_idx, false);
                             }
                             return;
                         }
@@ -1215,34 +1226,34 @@ impl App {
                             3 => 54,
                             _ => 50,
                         };
-                        let filtered = Self::filtered_masint_tab_indices(&st, st.masint_tab);
+                        let filtered = ArgusController::filtered_masint_tab_indices(&st, st.masint_tab);
                         let max_pos = filtered.len().saturating_sub(1);
                         let pos = if st.masint_tab == 2 {
-                            st.radiation_scroll = Self::step_scroll(st.radiation_scroll, delta, max_pos);
+                            st.radiation_scroll = ArgusController::step_scroll(st.radiation_scroll, delta, max_pos);
                             st.radiation_scroll
                         } else {
-                            st.geo_scroll = Self::step_scroll(st.geo_scroll, delta, max_pos);
+                            st.geo_scroll = ArgusController::step_scroll(st.geo_scroll, delta, max_pos);
                             st.geo_scroll
                         };
                         if let Some(&actual_idx) = filtered.get(pos) {
-                            Self::select_item_for_inspector(&mut st, dom, actual_idx);
+                            ArgusController::select_item_for_inspector(&mut st, dom, actual_idx);
                         }
                         return;
                     }
                     KeyCode::Enter => {
                         if st.masint_tab == 4 {
-                            let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                            let (alerts_rev, fusions) = ArgusController::filtered_alerts_and_fusions(&st);
                             let a_len = alerts_rev.len();
                             let total = a_len + fusions.len();
                             if total > 0 {
                                 let scroll = st.alert_scroll.min(total - 1);
                                 if let Some(&orig_idx) = alerts_rev.get(scroll) {
-                                    if let Some(sfx) = Self::handle_alert_click(&mut st, orig_idx, true) {
-                                        self.audio.play(sfx);
+                                    if let Some(sfx) = ArgusController::handle_alert_click(&mut st, orig_idx, true) {
+                                        self.ctrl.audio.play(sfx);
                                     }
                                 } else if let Some(&fc_idx) = fusions.get(scroll.saturating_sub(a_len)) {
-                                    if Self::focus_fusion_cluster(&mut st, fc_idx, true) {
-                                        self.audio.play(SoundEffect::Blip);
+                                    if ArgusController::focus_fusion_cluster(&mut st, fc_idx, true) {
+                                        self.ctrl.audio.play(SoundEffect::Blip);
                                     }
                                 }
                             }
@@ -1254,11 +1265,11 @@ impl App {
                             3 => (54, st.geo_scroll),
                             _ => (50, st.geo_scroll),
                         };
-                        let filtered = Self::filtered_masint_tab_indices(&st, st.masint_tab);
+                        let filtered = ArgusController::filtered_masint_tab_indices(&st, st.masint_tab);
                         if !filtered.is_empty() {
                             let pos = scroll.min(filtered.len() - 1);
-                            if Self::open_item_dossier(&mut st, dom, filtered[pos]) {
-                                self.audio.play(SoundEffect::Blip);
+                            if ArgusController::open_item_dossier(&mut st, dom, filtered[pos]) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         return;
@@ -1270,7 +1281,7 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
@@ -1280,9 +1291,9 @@ impl App {
                             KeyCode::PageUp => -10,
                             _ => 10,
                         };
-                        let filtered = Self::filtered_sat_indices(&st);
+                        let filtered = ArgusController::filtered_sat_indices(&st);
                         let max_pos = filtered.len().saturating_sub(1);
-                        st.sat_scroll = Self::step_scroll(st.sat_scroll, delta, max_pos);
+                        st.sat_scroll = ArgusController::step_scroll(st.sat_scroll, delta, max_pos);
                         if let Some(&actual_idx) = filtered.get(st.sat_scroll) {
                             st.selected_domain = 3;
                             st.selected_row = actual_idx;
@@ -1290,11 +1301,11 @@ impl App {
                         return;
                     }
                     KeyCode::Enter => {
-                        let filtered = Self::filtered_sat_indices(&st);
+                        let filtered = ArgusController::filtered_sat_indices(&st);
                         if !filtered.is_empty() {
                             let pos = st.sat_scroll.min(filtered.len() - 1);
-                            if Self::open_item_dossier(&mut st, 3, filtered[pos]) {
-                                self.audio.play(SoundEffect::Blip);
+                            if ArgusController::open_item_dossier(&mut st, 3, filtered[pos]) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         return;
@@ -1306,7 +1317,7 @@ impl App {
                 match code {
                     KeyCode::Esc => {
                         st.set_view(ActiveView::Dashboard);
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                         return;
                     }
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
@@ -1316,9 +1327,9 @@ impl App {
                             KeyCode::PageUp => -10,
                             _ => 10,
                         };
-                        let filtered = Self::filtered_cyber_indices(&st);
+                        let filtered = ArgusController::filtered_cyber_indices(&st);
                         let max_pos = filtered.len().saturating_sub(1);
-                        st.cyber_scroll = Self::step_scroll(st.cyber_scroll, delta, max_pos);
+                        st.cyber_scroll = ArgusController::step_scroll(st.cyber_scroll, delta, max_pos);
                         if let Some(&actual_idx) = filtered.get(st.cyber_scroll) {
                             st.selected_domain = 4;
                             st.selected_row = actual_idx;
@@ -1327,15 +1338,15 @@ impl App {
                     }
                     KeyCode::Char('p') | KeyCode::Char('P') if modifiers.contains(KeyModifiers::CONTROL) => {
                         self.spawn_cyber_pivot(&mut st);
-                        self.audio.play(SoundEffect::Blip);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                         return;
                     }
                     KeyCode::Char('o') if modifiers.contains(KeyModifiers::CONTROL) => {
-                        let filtered = Self::filtered_cyber_indices(&st);
+                        let filtered = ArgusController::filtered_cyber_indices(&st);
                         if !filtered.is_empty() {
                             let pos = st.cyber_scroll.min(filtered.len() - 1);
-                            if Self::open_item_dossier(&mut st, 4, filtered[pos]) {
-                                self.audio.play(SoundEffect::Blip);
+                            if ArgusController::open_item_dossier(&mut st, 4, filtered[pos]) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         return;
@@ -1343,14 +1354,73 @@ impl App {
                     KeyCode::Enter => {
                         let target = st.shodan_input_ip.trim().to_string();
                         if !target.is_empty() {
+                            // Sentinel v3 Akıllı RECON Yönlendirme:
+                            // 1) BTC / ETH Cüzdan Adresi -> Blockstream / Blockscout + OFAC SDN
+                            if argus_ingest::chain_intel::detect_wallet_chain(&target).is_some() {
+                                st.crypto_wallet_running = true;
+                                st.live_status = format!("KRIPTO + OFAC SDN TARANIYOR: {}...", target);
+                                self.ctrl.audio.play(SoundEffect::Blip);
+                                drop(st);
+                                let state_clone = Arc::clone(&self.ctrl.state);
+                                tokio::spawn(async move {
+                                    let ofac = argus_ingest::chain_intel::fetch_or_load_ofac_crypto_set().await;
+                                    let res = argus_ingest::chain_intel::trace_crypto_wallet(&target, &ofac).await;
+                                    let mut lock = state_clone.write();
+                                    lock.crypto_wallet_running = false;
+                                    lock.ofac_crypto_count = ofac.len();
+                                    match res {
+                                        Ok(rep) => {
+                                            argus_ingest::chain_intel::inject_wallet_into_ontology(&mut lock.ontology, &rep);
+                                            let badge = if rep.ofac_sanctioned { "SANCTIONED — US OFAC SDN!" } else { "CLEAN (No OFAC Match)" };
+                                            let lines = vec![
+                                                "=== SENTINEL v3 // CRYPTO WALLET INTELLIGENCE ===".to_string(),
+                                                format!("Chain / Address : {} / {}", rep.chain, rep.address),
+                                                format!("OFAC SDN Status : {}", badge),
+                                                format!("Balance         : {:.6} {}", rep.balance_native, rep.chain),
+                                                format!("Total TX Count  : {}", rep.tx_count),
+                                                format!("Recent TXs      : {}", if rep.recent_txs.is_empty() { "-".into() } else { rep.recent_txs.join(" | ") }),
+                                            ];
+                                            lock.crypto_wallet_report = Some(rep);
+                                            lock.live_status = format!("WALLET RECON OK: {}", target);
+                                            lock.open_dialog(format!("Crypto Wallet: {}", target), lines);
+                                        }
+                                        Err(e) => {
+                                            lock.live_status = format!("Wallet ERR: {}", e);
+                                        }
+                                    }
+                                });
+                                return;
+                            }
+                            // 2) MAC OUI Adresi -> Üretici Çözümleme
+                            if let Some(vendor) = argus_ingest::cyber_pivot::lookup_mac_oui(&target) {
+                                st.live_status = format!("MAC OUI: {} -> {}", target, vendor);
+                                st.open_dialog(
+                                    format!("MAC OUI Lookup: {}", target),
+                                    vec![
+                                        format!("MAC Address : {}", target),
+                                        format!("OUI Vendor  : {}", vendor),
+                                    ],
+                                );
+                                self.ctrl.audio.play(SoundEffect::Blip);
+                                return;
+                            }
+                            // 3) Standart IP / Domain -> Shodan + Hudson Rock Infostealer
+                            st.crypto_wallet_report = None;
                             let api_key = st.config.api_keys.shodan_key.clone();
                             st.live_status = format!("HIBRIT KESIF TARANIYOR: {}...", target);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                             drop(st);
-                            let state_clone = Arc::clone(&self.state);
+                            let state_clone = Arc::clone(&self.ctrl.state);
                             tokio::spawn(async move {
                                 let client = argus_ingest::shodan::ShodanClient::new(api_key);
-                                match client.lookup_host(&target).await {
+                                let (shodan_res, hr_res) = tokio::join!(
+                                    client.lookup_host(&target),
+                                    argus_ingest::cyber_pivot::fetch_hudson_rock_domain(&target),
+                                );
+                                if let Some(hr) = hr_res {
+                                    state_clone.write().hudson_rock_summary = Some(hr);
+                                }
+                                match shodan_res {
                                     Ok(info) => {
                                         let mut lock = state_clone.write();
                                         let ports_str = if info.ports.is_empty() {
@@ -1448,33 +1518,33 @@ impl App {
         if st.whiteboard.active && matches!(st.active_view, ActiveView::Dashboard | ActiveView::Geoint) {
             match code {
                 KeyCode::Esc | KeyCode::Char('x') | KeyCode::Char('X') => {
-                    Self::toggle_draw_mode(&mut st);
-                    self.audio.play(SoundEffect::Click);
+                    ArgusController::toggle_draw_mode(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
                 KeyCode::Tab => {
                     st.whiteboard.tool = st.whiteboard.tool.next();
                     st.whiteboard.draft_points.clear();
                     st.live_status = format!("CIZIM ARACI: {}", st.whiteboard.tool.label());
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                     return;
                 }
                 KeyCode::Enter => {
-                    Self::finish_whiteboard_draw(&mut st);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::finish_whiteboard_draw(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                     return;
                 }
                 KeyCode::Backspace => {
                     if st.whiteboard.clear_last() {
                         let _ = st.whiteboard.save_scene();
                         st.live_status = "CIZIM: SON NOKTA / SEKIL GERI ALINDI".to_string();
-                        self.audio.play(SoundEffect::Click);
+                        self.ctrl.audio.play(SoundEffect::Click);
                     }
                     return;
                 }
                 KeyCode::Char('g') | KeyCode::Char('G') => {
-                    Self::export_whiteboard_geojson(&mut st);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::export_whiteboard_geojson(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                     return;
                 }
                 _ => {}
@@ -1490,31 +1560,31 @@ impl App {
             {
                 st.analyst_bar_active = true;
                 st.analyst_input.clear();
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('t') | KeyCode::Char('T')
                 if !(st.active_view == ActiveView::Notepad && !st.notepad.focus_sidebar)
                     && st.active_view != ActiveView::Calculator
                     && st.active_view != ActiveView::Cyberint =>
             {
-                Self::cycle_sensor_optics(&mut st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::cycle_sensor_optics(&mut st);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('y') | KeyCode::Char('Y')
                 if !(st.active_view == ActiveView::Notepad && !st.notepad.focus_sidebar)
                     && st.active_view != ActiveView::Calculator
                     && st.active_view != ActiveView::Cyberint =>
             {
-                Self::cycle_nearby_radius(&mut st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::cycle_nearby_radius(&mut st);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('k') | KeyCode::Char('K')
                 if !(st.active_view == ActiveView::Notepad && !st.notepad.focus_sidebar)
                     && st.active_view != ActiveView::Calculator
                     && st.active_view != ActiveView::Cyberint =>
             {
-                Self::toggle_cockpit(&mut st);
-                self.audio.play(SoundEffect::Blip);
+                ArgusController::toggle_cockpit(&mut st);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('l') | KeyCode::Char('L')
                 if !(st.active_view == ActiveView::Notepad && !st.notepad.focus_sidebar)
@@ -1522,18 +1592,18 @@ impl App {
                     && st.active_view != ActiveView::Cyberint
                     && st.active_view != ActiveView::Sigint =>
             {
-                Self::toggle_graph_view(&mut st);
-                self.audio.play(SoundEffect::Blip);
+                ArgusController::toggle_graph_view(&mut st);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('x') | KeyCode::Char('X')
                 if matches!(st.active_view, ActiveView::Dashboard | ActiveView::Geoint) =>
             {
-                Self::toggle_draw_mode(&mut st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::toggle_draw_mode(&mut st);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Esc if st.active_view == ActiveView::Dashboard && st.zoomed_tile.is_some() => {
                 st.zoomed_tile = None;
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('q') | KeyCode::Char('Q') => self.should_quit = true,
             KeyCode::Char('f') | KeyCode::Char('F')
@@ -1546,9 +1616,9 @@ impl App {
                 let sea_pos = st.sea_scroll;
                 let target = match st.active_view {
                     ActiveView::AirTracks => st.aircraft_at_visible(air_pos).cloned(),
-                    ActiveView::SeaTracks => Self::vessel_at_visible(&mut st, sea_pos),
+                    ActiveView::SeaTracks => ArgusController::vessel_at_visible(&mut st, sea_pos),
                     _ => st.inspected_target().or_else(|| {
-                        let prox = Self::filtered_prox_indices(&mut st);
+                        let prox = ArgusController::filtered_prox_indices(&mut st);
                         prox.get(st.target_scroll)
                             .or_else(|| prox.first())
                             .and_then(|&bi| st.targets.get(bi).cloned())
@@ -1569,73 +1639,73 @@ impl App {
                     st.follow_target_id = None;
                     st.live_status = "TAKIP KILIDI ACILDI".to_string();
                 }
-                self.audio.play(SoundEffect::Blip);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('p') | KeyCode::Char('P') => {
-                Self::toggle_map_aircraft_shapes(&mut st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::toggle_map_aircraft_shapes(&mut st);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('h') | KeyCode::Char('H') => {
                 st.set_view(ActiveView::AirTracks);
                 st.sync_air_selection();
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('D') => {
                 st.set_view(ActiveView::SeaTracks);
-                Self::sync_sea_selection(&mut st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::sync_sea_selection(&mut st);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('d') if !matches!(st.active_view, ActiveView::Dashboard | ActiveView::Geoint) => {
                 st.set_view(ActiveView::SeaTracks);
-                Self::sync_sea_selection(&mut st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::sync_sea_selection(&mut st);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Tab => {
                 st.active_tile = (st.active_tile + 1) % 7;
                 if st.zoomed_tile.is_some() {
                     st.zoomed_tile = Some(st.active_tile);
                 }
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::BackTab => {
                 st.active_tile = if st.active_tile == 0 { 6 } else { st.active_tile - 1 };
                 if st.zoomed_tile.is_some() {
                     st.zoomed_tile = Some(st.active_tile);
                 }
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
-            KeyCode::Char('1') => { st.active_tile = 0; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(0); } self.audio.play(SoundEffect::Click); }
-            KeyCode::Char('2') => { st.active_tile = 1; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(1); } self.audio.play(SoundEffect::Click); }
-            KeyCode::Char('3') => { st.active_tile = 2; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(2); } self.audio.play(SoundEffect::Click); }
-            KeyCode::Char('4') => { st.active_tile = 3; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(3); } self.audio.play(SoundEffect::Click); }
-            KeyCode::Char('5') => { st.active_tile = 4; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(4); } self.audio.play(SoundEffect::Click); }
-            KeyCode::Char('6') => { st.active_tile = 5; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(5); } self.audio.play(SoundEffect::Click); }
-            KeyCode::Char('7') => { st.active_tile = 6; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(6); } self.audio.play(SoundEffect::Click); }
+            KeyCode::Char('1') => { st.active_tile = 0; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(0); } self.ctrl.audio.play(SoundEffect::Click); }
+            KeyCode::Char('2') => { st.active_tile = 1; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(1); } self.ctrl.audio.play(SoundEffect::Click); }
+            KeyCode::Char('3') => { st.active_tile = 2; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(2); } self.ctrl.audio.play(SoundEffect::Click); }
+            KeyCode::Char('4') => { st.active_tile = 3; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(3); } self.ctrl.audio.play(SoundEffect::Click); }
+            KeyCode::Char('5') => { st.active_tile = 4; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(4); } self.ctrl.audio.play(SoundEffect::Click); }
+            KeyCode::Char('6') => { st.active_tile = 5; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(5); } self.ctrl.audio.play(SoundEffect::Click); }
+            KeyCode::Char('7') => { st.active_tile = 6; if st.zoomed_tile.is_some() { st.zoomed_tile = Some(6); } self.ctrl.audio.play(SoundEffect::Click); }
             KeyCode::Char('z') | KeyCode::Char('Z') | KeyCode::Char(' ') => {
                 let active = st.active_tile;
                 st.toggle_zoom(active);
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('m') | KeyCode::Char('M') => {
                 st.audio_muted = !st.audio_muted;
-                self.audio.set_muted(st.audio_muted);
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.set_muted(st.audio_muted);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('r') | KeyCode::Char('R') => {
                 st.is_radio_playing = !st.is_radio_playing;
-                Self::sync_radio_state(&self.audio, &st);
-                self.audio.play(SoundEffect::Click);
+                ArgusController::sync_radio_state(&self.ctrl.audio, &st);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('c') | KeyCode::Char('C') => {
                 st.map_high_contrast = !st.map_high_contrast;
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('v') | KeyCode::Char('V') => {
                 st.map_style = st.map_style.next();
                 st.force_terminal_clear = true;
                 st.live_status = format!("HARITA MODU: {}", st.map_style.label());
                 let _ = st.save_session();
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('n') | KeyCode::Char('N')
                 if matches!(st.active_view, ActiveView::Dashboard | ActiveView::Geoint) =>
@@ -1647,41 +1717,41 @@ impl App {
                     if on { "ACIK" } else { "KAPALI" }
                 );
                 let _ = st.save_session();
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('i') | KeyCode::Char('I') => {
                 st.show_inspector = !st.show_inspector;
-                self.audio.play(SoundEffect::Click);
+                self.ctrl.audio.play(SoundEffect::Click);
             }
             KeyCode::Char('b') | KeyCode::Char('B') => {
-                Self::toggle_selected_watchlist(&mut st);
-                self.audio.play(SoundEffect::Blip);
+                ArgusController::toggle_selected_watchlist(&mut st);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('g') | KeyCode::Char('G') => {
                 if st.active_view == ActiveView::Geoint {
                     st.geoint_goto_active = true;
                     st.geoint_goto_input.clear();
-                    self.audio.play(SoundEffect::Click);
+                    self.ctrl.audio.play(SoundEffect::Click);
                 } else {
-                    Self::focus_selected_on_map(&mut st);
-                    self.audio.play(SoundEffect::Blip);
+                    ArgusController::focus_selected_on_map(&mut st);
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
             }
             KeyCode::Char('W') => {
-                Self::launch_web_map(&mut st);
-                self.audio.play(SoundEffect::Blip);
+                ArgusController::launch_web_map(&mut st);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('e') | KeyCode::Char('E') if modifiers.contains(KeyModifiers::CONTROL) => {
                 let _ = st.export_intelligence_report();
-                self.audio.play(SoundEffect::Blip);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('A') => {
-                Self::spawn_ai_sitrep(&self.state, &mut st, false);
-                self.audio.play(SoundEffect::Blip);
+                ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, false);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('a') if modifiers.contains(KeyModifiers::CONTROL) => {
-                Self::spawn_ai_sitrep(&self.state, &mut st, false);
-                self.audio.play(SoundEffect::Blip);
+                ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, false);
+                self.ctrl.audio.play(SoundEffect::Blip);
             }
             KeyCode::Char('+') | KeyCode::Char('=')
                 if matches!(st.active_view, ActiveView::Dashboard | ActiveView::Geoint) =>
@@ -1716,11 +1786,11 @@ impl App {
                     KeyCode::PageUp => -8,
                     _ => 8,
                 };
-                let prox = Self::filtered_prox_indices(&mut st);
+                let prox = ArgusController::filtered_prox_indices(&mut st);
                 let max_pos = prox.len().saturating_sub(1);
-                st.target_scroll = Self::step_scroll(st.target_scroll, delta, max_pos);
+                st.target_scroll = ArgusController::step_scroll(st.target_scroll, delta, max_pos);
                 if let Some(&buf_idx) = prox.get(st.target_scroll) {
-                    Self::select_item_for_inspector(&mut st, 2, buf_idx);
+                    ArgusController::select_item_for_inspector(&mut st, 2, buf_idx);
                 }
             }
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
@@ -1732,14 +1802,14 @@ impl App {
                     KeyCode::PageUp => -8,
                     _ => 8,
                 };
-                let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                let (alerts_rev, fusions) = ArgusController::filtered_alerts_and_fusions(&st);
                 let a_len = alerts_rev.len();
                 let max_pos = (a_len + fusions.len()).saturating_sub(1);
-                st.alert_scroll = Self::step_scroll(st.alert_scroll, delta, max_pos);
+                st.alert_scroll = ArgusController::step_scroll(st.alert_scroll, delta, max_pos);
                 if let Some(&orig_idx) = alerts_rev.get(st.alert_scroll) {
-                    let _ = Self::handle_alert_click(&mut st, orig_idx, false);
+                    let _ = ArgusController::handle_alert_click(&mut st, orig_idx, false);
                 } else if let Some(&fc_idx) = fusions.get(st.alert_scroll.saturating_sub(a_len)) {
-                    let _ = Self::focus_fusion_cluster(&mut st, fc_idx, false);
+                    let _ = ArgusController::focus_fusion_cluster(&mut st, fc_idx, false);
                 }
             }
             KeyCode::Up | KeyCode::Char('w')
@@ -1757,66 +1827,66 @@ impl App {
                 st.map_center_lat = (st.map_center_lat - 2.5 / zoom).clamp(-85.0, 85.0);
             }
             KeyCode::Char('o') | KeyCode::Char('O') => {
-                if Self::open_inspected_dossier(&mut st) {
-                    self.audio.play(SoundEffect::Blip);
+                if ArgusController::open_inspected_dossier(&mut st) {
+                    self.ctrl.audio.play(SoundEffect::Blip);
                 }
             }
             KeyCode::Enter => {
                 if st.active_view == ActiveView::Geoint {
-                    if Self::open_inspected_dossier(&mut st) {
-                        self.audio.play(SoundEffect::Blip);
+                    if ArgusController::open_inspected_dossier(&mut st) {
+                        self.ctrl.audio.play(SoundEffect::Blip);
                     }
                     return;
                 }
                 let active = st.active_tile;
                 if active == 6 {
-                    let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                    let (alerts_rev, fusions) = ArgusController::filtered_alerts_and_fusions(&st);
                     let a_len = alerts_rev.len();
                     let total = a_len + fusions.len();
                     if total > 0 {
                         let scroll = st.alert_scroll.min(total - 1);
                         if let Some(&orig_idx) = alerts_rev.get(scroll) {
-                            if let Some(sfx) = Self::handle_alert_click(&mut st, orig_idx, true) {
-                                self.audio.play(sfx);
+                            if let Some(sfx) = ArgusController::handle_alert_click(&mut st, orig_idx, true) {
+                                self.ctrl.audio.play(sfx);
                             }
                         } else if let Some(&fc_idx) = fusions.get(scroll.saturating_sub(a_len)) {
-                            if Self::focus_fusion_cluster(&mut st, fc_idx, true) {
-                                self.audio.play(SoundEffect::Blip);
+                            if ArgusController::focus_fusion_cluster(&mut st, fc_idx, true) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                     }
                 } else if active == 0 || active == 5 {
-                    if Self::open_inspected_dossier(&mut st) {
-                        self.audio.play(SoundEffect::Blip);
+                    if ArgusController::open_inspected_dossier(&mut st) {
+                        self.ctrl.audio.play(SoundEffect::Blip);
                     }
                 } else if active == 2 {
-                    let prox = Self::filtered_prox_indices(&mut st);
+                    let prox = ArgusController::filtered_prox_indices(&mut st);
                     if let Some(&buf_idx) = prox
                         .get(st.target_scroll)
                         .or_else(|| prox.first())
                     {
-                        if Self::open_item_dossier(&mut st, 2, buf_idx) {
-                            self.audio.play(SoundEffect::Blip);
+                        if ArgusController::open_item_dossier(&mut st, 2, buf_idx) {
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                     }
                 } else {
                     let opened = match active {
-                        1 => Self::filtered_news_indices(&st)
+                        1 => ArgusController::filtered_news_indices(&st)
                             .get(st.news_scroll)
                             .copied()
-                            .is_some_and(|i| Self::open_item_dossier(&mut st, 1, i)),
-                        3 => Self::filtered_sat_indices(&st)
+                            .is_some_and(|i| ArgusController::open_item_dossier(&mut st, 1, i)),
+                        3 => ArgusController::filtered_sat_indices(&st)
                             .get(st.sat_scroll)
                             .copied()
-                            .is_some_and(|i| Self::open_item_dossier(&mut st, 3, i)),
+                            .is_some_and(|i| ArgusController::open_item_dossier(&mut st, 3, i)),
                         4 => {
                             let eam_idx = st.eam_scroll;
-                            Self::open_item_dossier(&mut st, 30, eam_idx)
+                            ArgusController::open_item_dossier(&mut st, 30, eam_idx)
                         }
                         _ => false,
                     };
                     if opened {
-                        self.audio.play(SoundEffect::Blip);
+                        self.ctrl.audio.play(SoundEffect::Blip);
                     }
                 }
             }

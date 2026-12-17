@@ -1247,6 +1247,71 @@ pub async fn generate_ollama_sitrep(
     Ok(format!("[Yerel Ollama: {}]\n{}", model, text))
 }
 
+/// Sentinel v3 (OSIRIS Pythia/MiroFish esinli): Çok-Aktörlü OI Senaryo Tahmin Promptu.
+/// Canlı Sentinel v3 telemetrisini, Polymarket piyasa olasılıklarını, Convergence Kartlarını,
+/// Makro Riski ve aktif ACH hipotezlerini birleştirip kalibreli olasılık tahmini ister.
+pub fn build_oi_forecast_prompt(state: &AppState, question: &str) -> String {
+    let lang_directive = if argus_core::is_en() {
+        "OUTPUT LANGUAGE DIRECTIVE: Write the ENTIRE forecast report strictly in clear, professional ENGLISH."
+    } else {
+        "CIKTI DILI YONERGESI: TUM tahmin raporunu akici, profesyonel TURKCE yaz."
+    };
+    let mut out = format!(
+        "=== PROJECT SENTINEL v3 // OI MULTI-ACTOR FORECAST ENGINE ===\n{}\n\nFORECAST QUESTION: {}\n\n",
+        lang_directive,
+        question.trim()
+    );
+
+    if !state.geo_markets.is_empty() {
+        out.push_str("=== POLYMARKET CROWD BASELINES ===\n");
+        for m in state.geo_markets.iter().take(6) {
+            out.push_str(&format!(
+                "- {} | YES={:.1}% | Vol=${:.0}\n",
+                m.question, m.yes_prob_pct, m.volume_usd
+            ));
+        }
+    }
+
+    if !state.convergence_cards.is_empty() {
+        out.push_str("\n=== MULTI-INT CONVERGENCE CARDS ===\n");
+        for c in state.convergence_cards.iter().take(5) {
+            out.push_str(&format!(
+                "- [Score {}/100 {}] {} ({})\n",
+                c.score,
+                c.trend.label(),
+                c.title,
+                c.evidence_summary.join("; ")
+            ));
+        }
+    }
+
+    if !state.macro_quotes.is_empty() {
+        out.push_str("\n=== MACRO GEOPOLITICAL RISK RADAR ===\n");
+        for q in state.macro_quotes.iter().take(8) {
+            out.push_str(&format!(
+                "- {} ({}): {:.2} ({:+.2}%)\n",
+                q.name, q.symbol, q.price, q.change_pct
+            ));
+        }
+    }
+
+    if let Some(case) = state.ach_cases.get(state.active_ach_case_idx) {
+        out.push_str(&format!("\n=== ACTIVE ACH CASE: {} ===\n", case.title));
+        for (i, h) in case.hypotheses.iter().enumerate() {
+            out.push_str(&format!("- H{} ({}): {}\n", i + 1, h.short_code, h.title));
+        }
+    }
+
+    out.push_str(
+        "\n=== REQUIRED OUTPUT FORMAT (ICD 203 + PYTHIA/MIROFISH CALIBRATION) ===\n\
+         1. ACTOR SIMULATION: Model 3-5 key state/non-state actors, their incentives, constraints, and next moves.\n\
+         2. CROWD vs. MODEL CALIBRATION: State Polymarket/baseline probability vs. your calibrated probability (e.g. 38% +-12%), explaining any divergence.\n\
+         3. EVIDENCE ANCHORS: Cite exact live telemetry signals (ADS-B, AIS, Thermal, GNSS, Macro, Telegram) with NATO Admiralty grades (A1-F6).\n\
+         4. INDICATORS & WARNINGS (I&W): 3 concrete tripwires that would shift the forecast by >15% in the next 72 hours.\n",
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
 <div align="center">
 
-# Project Sentinel v2 (`argus-osint`)
+# Project Sentinel v3 (`argus-osint`)
 
 **Gerçek Zamanlı Çoklu Disiplinli C4ISR OSINT, SIGINT & Taktik Durumsal Farkındalık İş İstasyonu**
 
@@ -10,17 +10,17 @@
 ![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust)
 ![TUI](https://img.shields.io/badge/TUI-ratatui%20v0.29-1f6feb)
 ![Vault](https://img.shields.io/badge/Kasa-SQLite%20WAL%20%2B%20FTS5-0f766e)
-![MCP](https://img.shields.io/badge/MCP%20v2-18%20Ara%C3%A7-7c3aed)
+![MCP](https://img.shields.io/badge/MCP%20v3-24%20Ara%C3%A7-7c3aed)
 ![Languages](https://img.shields.io/badge/Aray%C3%BCz%20Dili-TR%20%2F%20EN-2563eb)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-*Küresel ADS-B • Canlı AIS & 6-Boğaz Gatekeeper • KiwiSDR HF Ses, DFT Şelalesi & Çoklu-Alıcı DF/TDoA • CelesTrak SGP4 & SatNOGS TX • Gotham Ontoloji Link Grafiği • NATO Admiralty (A1–F6) & ACH Masası • SQLite FTS5 İstihbarat Kasası • OSM Overpass Taktik POI • GLEIF LEI Kurumsal Sahiplik • SunCalc Kronolokasyon • 32-Ülke CII • 18 Araçlı MCP Sunucusu*
+*Küresel ADS-B • Canlı AIS & 6-Boğaz Gatekeeper • KiwiSDR HF Ses, DFT Şelalesi & DF/TDoA • Çoklu-Alan Yakınsama & Sweep Delta Motoru • Anahtarsız Public Telegram OSINT & Makro Piyasa Radarı • BTC/ETH Kripto & OFAC SDN • 2-Yönlü Telegram/Discord Ops Botu • Çoklu LLM & OI Senaryo Tahmini • SQLite FTS5 Kasası • 24 Araçlı MCP v3 Sunucusu*
 
 </div>
 
 ---
 
-**Project Sentinel v2 (`argus-osint`)**, Rust (`ratatui v0.29` + `tokio` + gömülü `SQLite WAL/FTS5`) ile geliştirilmiş, tek statik ikili olarak çalışan terminal tabanlı bir **C4ISR Açık Kaynak ve Sinyal İstihbaratı (OSINT / SIGINT)** iş istasyonudur — eşzamanlı yerel çift yönlü Leaflet Web Haritası ve yapay zeka ajanları için yerleşik **18 araçlı MCP JSON-RPC 2.0 sunucusu** ile birlikte gelir.
+**Project Sentinel v3 (`argus-osint`)**, %100 saf Rust (`ratatui v0.29` + `tokio` + gömülü `SQLite WAL/FTS5`) ile geliştirilmiş, tek statik ikili olarak çalışan terminal tabanlı bir **C4ISR Açık Kaynak ve Sinyal İstihbaratı (OSINT / SIGINT)** iş istasyonudur — eşzamanlı yerel çift yönlü Leaflet Web Haritası ve yapay zeka ajanları için yerleşik **24 araçlı MCP v3 JSON-RPC 2.0 sunucusu** ile birlikte gelir.
 
 > **Sıfır Sentetik Veri Prensibi:** Sistemde yapay hedef, sahte alarm veya simülasyon üretilmez. Her uçak, gemi, uydu geçişi, radyo DFT şelalesi, çatışma olayı, kurumsal LEI kaydı ve sismik gözlem doğrudan kamuya açık anahtarsız akışlardan, WebSocket yayınlarından veya opsiyonel API anahtarlarından beslenir; Docker ya da harici veritabanı gerektirmeden yerel SQLite Kasasında saklanır.
 
@@ -70,10 +70,14 @@
 
 ---
 
-## Sentinel v2 ("AEGIS / Gotham") Yenilikleri
+## Sentinel v3 ("ORACLE / AEGIS+") & v2 ("Gotham") Yenilikleri
 
 | Ana Sütun | Öne Çıkan Özellikler |
 | :--- | :--- |
+| **Yakınsama & Sweep Delta Motoru (`v3`)** | Çapraz alan **Convergence Engine** (Mekansal/Ülke/Varlık 0–100 skor + trend), **Termal Eskalasyon Kümeleme** (FIRMS FRP, gece oranı, Z-skor, `conflict_adjacent`/`energy_adjacent` bağlamı), SHA-256 semantik tekilleştirmeli **Sweep Delta** (`FLASH`/`PRIORITY`/`ROUTINE`) ve SQLite Kasasında kalıcı **6-Akışlı Global Temporal Baseline**. |
+| **Anahtarsız Telegram, Makro & Kripto/RECON (`v3`)** | Bot API gerektirmeyen **Public Telegram OSINT (`t.me/s/`)** dengeli HTML ayrıştırıcı + çok dilli geoparser (`F6` → `[6:TG]`), **Yahoo Finance v8 + WHO/ReliefWeb + opsiyonel FRED** jeopolitik makro radarı (`F6` → `[7:MAKRO]`), **BTC (Blockstream) + ETH (Blockscout) + US OFAC SDN Kripto** takibi (`F7`), ayrıca **Hudson Rock Infostealer**, **MAC OUI** ve otomatik **RDAP → OFAC SDN** çapraz kontrolü. |
+| **2-Yönlü Ops Botu, Çoklu LLM & OI Tahmin (`v3`)** | Beyaz listeli (`chat_id`) **2-yönlü Telegram Ops Botu** (`/status`, `/brief`, `/delta`, `/cii`, `/alerts`, `/query`, `/mute`, `/unmute`) + renk kodlu **Discord Rich Embed**, **8 sağlayıcılı LLM Yönlendirici** (`Gemini`, `Ollama`, `OpenAI`, `Anthropic`, `OpenRouter`, `Groq`, `DeepSeek`, `Mistral`), **İddia Doğrulama (`V`)** ve Polymarket-kalibreli **OI Çok-Aktörlü Senaryo Tahmini (`O`)**. |
+| **Açık CCTV, AOI GeoJSON & MCP v3 (`v3`)** | Anahtarsız **Açık Trafik CCTV** kataloğu (TfL JamCam + ITS), çizili poligon içindeki tüm canlı hedefleri tek tıkla **RFC 7946 GeoJSON** dışa aktarma ve **24 araçlı MCP Sunucusu v3** (`get_convergence_cards`, `get_sweep_delta`, `query_telegram_osint`, `get_macro_markets`, `trace_crypto_wallet`, `verify_claim`). |
 | **Gotham Kabuğu v2 & Çift Dil (`TR/EN`)** | Kırpılan 13 üst sekme yerine **Sol Daraltılabilir İkon+Etiket Navigasyon Rayı** (`Ctrl+N`, 17 kolon / 5 kolon kompakt / gizli), temiz **2-satır Gotham HUD**, **3 Komuta Masası yerleşimi** (`Alt+L`), **6 gerçek zamanlı Sensör Optiği** (`Graphite`, `NVG`, `FLIR Ironbow`, `CRT Amber`, `Noir`, `Omarchy Canlı` — `T` / `Alt+1-6`) ve tam **Türkçe / İngilizce** dil geçişi (`--lang en`, `ARGUS_LANG=en`, `config.toml` veya canlı `Alt+G` / `[TR]` düğmesi). |
 | **Gömülü SQLite Kasası (`argus-vault`)** | Harici sunucusuz `SQLite WAL + FTS5` istihbarat kasası (`~/.local/share/argus-osint/sentinel_vault.db`); TUI'yi bloklamayan asenkron toplu yazıcı (`argus-vault-writer`), 7 günlük dönen hedef iz tarihçesi, anlık FTS5 tam metin arama modalı (`Ctrl+G`) ve oturumlar arası kalıcı vaka/ontoloji kaydı. |
 | **NATO / CIA / ICD 203 Analiz Masası** | Özel **Vaka & ACH Analiz Masası** (`Ctrl+W`): otomatik **NATO STANAG 2511 Admiralty derecelendirmesi (`A1–F6`)**, etkileşimli **ACH (Çelişen Hipotezler Matrisi)** tutarsızlık puanlayıcı, **ICD 203 WEP** olasılık dili ve Markdown + STIX 2.1 ihracı. |

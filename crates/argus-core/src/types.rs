@@ -69,6 +69,8 @@ pub struct TargetTrack {
     pub callsign: String,
     pub domain: Domain,
     pub geo: GeoPoint,
+    #[serde(default)]
+    pub alt_geom: Option<f64>,
     pub speed_kts: Option<f64>,
     pub heading_deg: Option<f64>,
     pub vertical_rate_fpm: Option<f64>,
@@ -1091,6 +1093,223 @@ impl Default for SunCalcForm {
             object_height_m: 10.0,
             shadow_length_m: 7.5,
             shadow_azimuth_deg: None,
+        }
+    }
+}
+
+/// SENTINEL v3: Anahtarsız Public Telegram OSINT Gönderisi (`t.me/s/<channel>`)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelegramOsintPost {
+    pub id: String,
+    pub channel: String,
+    pub url: String,
+    pub published_at: String,
+    pub headline: String,
+    pub text: String,
+    pub is_breaking: bool,
+    pub views: Option<u64>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub country_code: Option<String>,
+    pub location_name: Option<String>,
+}
+
+/// SENTINEL v3: Sıfır-Anahtar Makro & Piyasa Jeopolitik Kotasyonu (Yahoo Finance / FRED)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MacroQuote {
+    pub symbol: String,
+    pub name: String,
+    /// "INDEX" | "RATES" | "COMMODITY" | "CRYPTO" | "VOLATILITY" | "FRED"
+    pub category: String,
+    pub price: f64,
+    pub prev_close: f64,
+    pub change_pct: f64,
+    pub currency: String,
+    pub history: Vec<f64>,
+}
+
+/// SENTINEL v3: İnsani Kriz & Sağlık Uyarısı (WHO DON / ReliefWeb)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthAlertItem {
+    pub source: String,
+    pub title: String,
+    pub region: String,
+    pub published_at: String,
+    pub link: String,
+    pub severity: ThreatSeverity,
+}
+
+/// SENTINEL v3: Kripto Cüzdan İstihbaratı & OFAC SDN Çapraz Kontrol Sonucu
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CryptoWalletReport {
+    /// "BTC" | "ETH"
+    pub chain: String,
+    pub address: String,
+    pub balance_native: f64,
+    pub tx_count: u64,
+    pub total_received: f64,
+    pub total_sent: f64,
+    pub recent_txs: Vec<String>,
+    pub ofac_sanctioned: bool,
+    pub ofac_note: Option<String>,
+    pub checked_at: DateTime<Utc>,
+}
+
+/// SENTINEL v3: Hudson Rock Infostealer & Genişletilmiş RECON Özeti
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HudsonRockSummary {
+    pub domain: String,
+    pub stealer_count: u64,
+    pub employee_count: u64,
+    pub user_count: u64,
+    pub summary: String,
+}
+
+/// SENTINEL v3: Açık Trafik/Şehir CCTV Kamera Kaydı
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CctvCamera {
+    pub id: String,
+    pub name: String,
+    pub region: String,
+    pub source: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub snapshot_url: String,
+}
+
+/// SENTINEL v3: Yapısal İddia Doğrulama (Claim Verification) Raporu
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClaimVerificationReport {
+    pub claim: String,
+    pub location_hint: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub supporting_evidence: Vec<String>,
+    pub conflicting_evidence: Vec<String>,
+    pub suggested_admiralty: String,
+    pub verdict: String,
+    pub checked_at: DateTime<Utc>,
+}
+
+// ============================================================================
+// SENTINEL v5: STAC EO, Open-Meteo Wind/Marine, RainViewer, WSPR, DRAP/Aurora, Feodo, ChronoMap
+// ============================================================================
+
+/// Element84 Earth Search STAC Sentinel-2 L2A Scene Item
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StacSceneItem {
+    pub id: String,
+    pub collection: String,
+    pub datetime: String,
+    pub cloud_cover_pct: f64,
+    pub sun_azimuth_deg: Option<f64>,
+    /// `[min_lon, min_lat, max_lon, max_lat]`
+    pub bbox: [f64; 4],
+    pub thumbnail_url: Option<String>,
+    #[serde(skip)]
+    pub thumbnail_bytes: Option<std::sync::Arc<Vec<u8>>>,
+}
+
+/// Open-Meteo gridded surface (10m) & jetstream (250 hPa) wind sample
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindGridSample {
+    pub lat: f64,
+    pub lon: f64,
+    pub speed_10m_kts: f64,
+    pub dir_10m_deg: f64,
+    pub speed_250hpa_kts: f64,
+    pub dir_250hpa_deg: f64,
+}
+
+/// Open-Meteo Marine wave & ocean current vector sample
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarineGridSample {
+    pub lat: f64,
+    pub lon: f64,
+    pub wave_height_m: f64,
+    pub wave_dir_deg: f64,
+    pub current_speed_kts: f64,
+    pub current_dir_deg: f64,
+}
+
+/// RainViewer global weather radar frame index entry
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RainViewerFrame {
+    pub time_unix: i64,
+    pub host: String,
+    pub path: String,
+}
+
+/// WSPR.live HF propagation spot
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsprSpot {
+    pub timestamp: DateTime<Utc>,
+    pub tx_sign: String,
+    pub tx_lat: f64,
+    pub tx_lon: f64,
+    pub rx_sign: String,
+    pub rx_lat: f64,
+    pub rx_lon: f64,
+    pub freq_mhz: f64,
+    pub snr_db: i32,
+    pub distance_km: f64,
+}
+
+/// NOAA SWPC D-RAP HF absorption point
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DrapPoint {
+    pub lat: f64,
+    pub lon: f64,
+    pub absorption_mhz: f64,
+}
+
+/// NOAA SWPC Ovation Aurora probability point
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuroraPoint {
+    pub lat: f64,
+    pub lon: f64,
+    pub probability: u8,
+}
+
+/// abuse.ch FeodoTracker active botnet C2 node
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeodoC2Node {
+    pub ip: String,
+    pub port: u16,
+    pub malware: String,
+    pub status: String,
+    pub country: Option<String>,
+    pub as_name: Option<String>,
+    pub first_seen: String,
+    pub last_online: String,
+}
+
+/// Interactive Map Chronolocation & SunCalc / DVR Time-Scrubber state
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChronoMapState {
+    pub enabled: bool,
+    pub cursor_offset_mins: i64,
+    pub window_mins: i64,
+    pub playing: bool,
+    pub playback_speed: f32,
+    pub sun_azimuth_deg: f64,
+    pub sun_elevation_deg: f64,
+    pub shadow_ratio: f64,
+    pub selected_utc: Option<DateTime<Utc>>,
+}
+
+impl Default for ChronoMapState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cursor_offset_mins: 0,
+            window_mins: 360,
+            playing: false,
+            playback_speed: 1.0,
+            sun_azimuth_deg: 180.0,
+            sun_elevation_deg: 45.0,
+            shadow_ratio: 1.0,
+            selected_utc: None,
         }
     }
 }

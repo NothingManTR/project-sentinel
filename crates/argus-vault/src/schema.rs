@@ -71,6 +71,34 @@ CREATE TABLE IF NOT EXISTS ontology_store (
     updated_utc INTEGER NOT NULL,
     payload_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sweep_snapshots (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_utc      INTEGER NOT NULL,
+    velocity    TEXT    NOT NULL,
+    tier        TEXT    NOT NULL,
+    payload_json TEXT   NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sweep_ts ON sweep_snapshots(ts_utc DESC);
+
+CREATE TABLE IF NOT EXISTS temporal_baselines (
+    stream_key  TEXT PRIMARY KEY,
+    samples     INTEGER NOT NULL,
+    mean        REAL    NOT NULL,
+    m2          REAL    NOT NULL,
+    updated_utc INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS convergence_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_utc      INTEGER NOT NULL,
+    card_id     TEXT    NOT NULL,
+    score       INTEGER NOT NULL,
+    trend       TEXT    NOT NULL,
+    title       TEXT    NOT NULL,
+    payload_json TEXT   NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conv_ts ON convergence_history(ts_utc DESC);
 "#;
 
 pub fn init_schema(conn: &Connection) -> anyhow::Result<()> {

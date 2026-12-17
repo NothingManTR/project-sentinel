@@ -890,6 +890,242 @@ pub fn sync_gotham_intelligence(state: &mut AppState) {
     if state.graph_center_id.is_none() {
         state.graph_center_id = state.ontology.top_connected_node_id();
     }
+
+    // 5. SENTINEL v3 Karar Motorları: Termal Eskalasyon Kümeleme, Çoklu-Alan Yakınsama,
+    //    6-Akışlı Global Temporal Baseline & Sweep Delta
+    sync_sentinel_v3_engines(state, now);
+}
+
+/// Sentinel v3 çekirdek karar motorlarını (Thermal Escalation, Convergence Engine,
+/// 6-Stream Temporal Baseline ve Sweep Delta) tek geçişte günceller.
+pub fn sync_sentinel_v3_engines(state: &mut AppState, now: chrono::DateTime<Utc>) {
+    use crate::correlation::{compute_convergence_cards, SignalEvidence};
+    use crate::delta::{
+        compute_sweep_delta, semantic_content_hash, DeltaThresholds, SweepSnapshot,
+    };
+    use crate::pol::TemporalStreamKind;
+    use crate::thermal_escalation::compute_thermal_clusters;
+
+    // A) Termal Eskalasyon Kümeleme (FIRMS + ACLED + Stratejik Altyapı/Üsler/Overpass POI)
+    let fires: Vec<crate::types::FirmsFire> = state.firms_fires.iter().cloned().collect();
+    let acled: Vec<crate::types::AcledEvent> = state.acled_events.iter().cloned().collect();
+    let mut strategic_pts: Vec<(String, String, f64, f64)> = Vec::new();
+    for b in &state.military_bases {
+        strategic_pts.push((b.name.clone(), "BASE".to_string(), b.lat, b.lon));
+    }
+    for inf in &state.infra_sites {
+        strategic_pts.push((inf.name.clone(), inf.kind.clone(), inf.lat, inf.lon));
+    }
+    for poi in &state.tactical_pois {
+        strategic_pts.push((poi.name.clone(), poi.category.clone(), poi.lat, poi.lon));
+    }
+    state.thermal_clusters = compute_thermal_clusters(&fires, &acled, &strategic_pts, 16);
+
+    // B) Çoklu-Katman Yakınsama / Korelasyon Motoru (Convergence Engine)
+    let mut signals: Vec<SignalEvidence> = Vec::new();
+    for t in state.air_targets.iter().filter(|a| a.is_military).take(120) {
+        signals.push(SignalEvidence {
+            domain: "MIL-AIR".to_string(),
+            label: format!("{} ({})", t.callsign, t.airframe_or_vessel_class.as_deref().unwrap_or("MIL")),
+            weight: 0.72,
+            lat: Some(t.geo.lat),
+            lon: Some(t.geo.lon),
+            country_code: t.operator_country.as_ref().and_then(|c| country_name_to_iso2(c)),
+            entity_key: Some(t.callsign.clone()),
+        });
+    }
+    for t in state.sea_targets.iter().filter(|s| s.is_military).take(60) {
+        signals.push(SignalEvidence {
+            domain: "NAVAL".to_string(),
+            label: t.callsign.clone(),
+            weight: 0.75,
+            lat: Some(t.geo.lat),
+            lon: Some(t.geo.lon),
+            country_code: t.operator_country.as_ref().and_then(|c| country_name_to_iso2(c)),
+            entity_key: Some(t.callsign.clone()),
+        });
+    }
+    for tc in &state.thermal_clusters {
+        if tc.strategic_high {
+            signals.push(SignalEvidence {
+                domain: "THERMAL".to_string(),
+                label: format!("{} ({}x, {:.0}MW)", tc.region_label, tc.observation_count, tc.total_frp_mw),
+                weight: if tc.z_score >= 2.0 { 0.95 } else { 0.78 },
+                lat: Some(tc.lat),
+                lon: Some(tc.lon),
+                country_code: None,
+                entity_key: None,
+            });
+        }
+    }
+    for (lat, lon, _rad, lbl) in &state.gps_jamming_zones {
+        signals.push(SignalEvidence {
+            domain: "GNSS-JAM".to_string(),
+            label: lbl.clone(),
+            weight: 0.82,
+            lat: Some(*lat),
+            lon: Some(*lon),
+            country_code: None,
+            entity_key: None,
+        });
+    }
+    for ev in &acled {
+        signals.push(SignalEvidence {
+            domain: "CONFLICT".to_string(),
+            label: format!("{} ({})", ev.location, ev.event_type),
+            weight: if ev.fatalities > 0 { 0.92 } else { 0.72 },
+            lat: Some(ev.lat),
+            lon: Some(ev.lon),
+            country_code: country_name_to_iso2(&ev.country),
+            entity_key: None,
+        });
+    }
+    for tg in state.telegram_posts.iter().take(60) {
+        if tg.lat.is_some() || tg.country_code.is_some() {
+            signals.push(SignalEvidence {
+                domain: "TELEGRAM".to_string(),
+                label: format!("@{}: {}", tg.channel, tg.headline.chars().take(48).collect::<String>()),
+                weight: if tg.is_breaking { 0.88 } else { 0.55 },
+                lat: tg.lat,
+                lon: tg.lon,
+                country_code: tg.country_code.clone(),
+                entity_key: None,
+            });
+        }
+    }
+    state.convergence_cards =
+        compute_convergence_cards(&signals, &state.convergence_cards, 150.0, 48, 12);
+
+    // C) 6-Akışlı Global Temporal Baseline Anomali Tespiti
+    let mil_air_cnt = state.air_targets.iter().filter(|a| a.is_military).count() as f64;
+    let sea_cnt = state.sea_targets.len() as f64;
+    let ais_gap_cnt = state
+        .track_anomalies
+        .values()
+        .filter(|v| v.contains("AIS") || v.contains("DARK") || v.contains("STS"))
+        .count() as f64;
+    let fire_cnt = state.firms_fires.len() as f64;
+    let news_cnt = state.news.len() as f64;
+    let tg_urgent_cnt = state.telegram_posts.iter().filter(|p| p.is_breaking).count() as f64;
+
+    let _ = state.pol_state.evaluate_temporal_anomalies(
+        &[
+            (TemporalStreamKind::MilitaryFlights, "GLOBAL".to_string(), mil_air_cnt),
+            (TemporalStreamKind::Vessels, "GLOBAL".to_string(), sea_cnt),
+            (TemporalStreamKind::AisGaps, "GLOBAL".to_string(), ais_gap_cnt),
+            (TemporalStreamKind::SatelliteFires, "GLOBAL".to_string(), fire_cnt),
+            (TemporalStreamKind::NewsVelocity, "GLOBAL".to_string(), news_cnt),
+            (TemporalStreamKind::TelegramBursts, "GLOBAL".to_string(), tg_urgent_cnt),
+        ],
+        now,
+    );
+
+    // D) Sweep Delta & Eskalasyon Motoru (en az 120 saniyede bir yeni delta değerlendirmesi)
+    let should_sweep = state
+        .last_sweep_snapshot
+        .as_ref()
+        .is_none_or(|prev| now.timestamp().saturating_sub(prev.ts_utc) >= 120);
+
+    if should_sweep {
+        let mut snap = SweepSnapshot {
+            ts_utc: now.timestamp(),
+            ..Default::default()
+        };
+        if let Some(top_cii) = state.cii_rankings.first() {
+            snap.numeric_metrics.insert("top_cii".to_string(), top_cii.score as f64);
+        }
+        for q in &state.macro_quotes {
+            let key = match q.symbol.as_str() {
+                "^VIX" => Some("vix"),
+                "BZ=F" => Some("brent"),
+                "CL=F" => Some("wti"),
+                "NG=F" => Some("natgas"),
+                "GC=F" => Some("gold"),
+                "SI=F" => Some("silver"),
+                "BTC-USD" => Some("btc"),
+                _ => None,
+            };
+            if let Some(k) = key {
+                snap.numeric_metrics.insert(k.to_string(), q.price);
+            }
+        }
+        snap.count_metrics.insert("mil_air".to_string(), mil_air_cnt as i64);
+        snap.count_metrics.insert("vessels".to_string(), sea_cnt as i64);
+        snap.count_metrics.insert("thermal_total".to_string(), fire_cnt as i64);
+        snap.count_metrics.insert("acled_events".to_string(), acled.len() as i64);
+        let fatalities: i64 = acled.iter().map(|e| e.fatalities as i64).sum();
+        snap.count_metrics.insert("acled_fatalities".to_string(), fatalities);
+        snap.count_metrics.insert("urgent_telegram".to_string(), tg_urgent_cnt as i64);
+        snap.count_metrics.insert("news_count".to_string(), news_cnt as i64);
+        snap.count_metrics.insert("gnss_cells".to_string(), state.gnss_grid.len() as i64);
+        let sources_ok = state
+            .feed_health
+            .values()
+            .filter(|fh| matches!(fh.status, crate::types::FeedStatus::Ok))
+            .count() as i64;
+        snap.count_metrics.insert("sources_ok".to_string(), sources_ok);
+
+        for p in state.telegram_posts.iter().filter(|p| p.is_breaking).take(25) {
+            snap.urgent_items
+                .push((p.id.clone(), format!("@{}: {}", p.channel, p.headline)));
+        }
+
+        if let Some(ref prev) = state.last_sweep_snapshot {
+            let report = compute_sweep_delta(
+                &snap,
+                prev,
+                &DeltaThresholds::default(),
+                &state.delta_seen_hashes,
+            );
+            for (id, body) in &snap.urgent_items {
+                if !id.is_empty() {
+                    state.delta_seen_hashes.insert(format!("id:{}", id));
+                }
+                state
+                    .delta_seen_hashes
+                    .insert(format!("sem:{}", semantic_content_hash(body)));
+            }
+            if state.delta_seen_hashes.len() > 2048 {
+                state.delta_seen_hashes.clear();
+            }
+            state.latest_delta = Some(report.clone());
+            if state.delta_history.len() >= 24 {
+                state.delta_history.pop_front();
+            }
+            state.delta_history.push_back(report);
+        }
+        state.last_sweep_snapshot = Some(snap);
+    }
+}
+
+fn country_name_to_iso2(name: &str) -> Option<String> {
+    let n = name.trim().to_uppercase();
+    if n.len() == 2 && n.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Some(n);
+    }
+    let code = match n.as_str() {
+        s if s.contains("TURK") || s.contains("TÜRKIYE") => "TR",
+        s if s.contains("UKRAIN") => "UA",
+        s if s.contains("RUSSI") => "RU",
+        s if s.contains("ISRAEL") || s.contains("GAZA") || s.contains("PALEST") => "IL",
+        s if s.contains("IRAN") => "IR",
+        s if s.contains("SYRIA") => "SY",
+        s if s.contains("IRAQ") => "IQ",
+        s if s.contains("YEMEN") => "YE",
+        s if s.contains("LEBANON") => "LB",
+        s if s.contains("TAIWAN") => "TW",
+        s if s.contains("CHINA") => "CN",
+        s if s.contains("UNITED STATES") || s == "USA" => "US",
+        s if s.contains("UNITED KINGDOM") || s == "UK" => "GB",
+        s if s.contains("SUDAN") => "SD",
+        s if s.contains("MYANMAR") => "MM",
+        s if s.contains("GREECE") => "GR",
+        s if s.contains("EGYPT") => "EG",
+        s if s.contains("SAUDI") => "SA",
+        s if s.contains("KOREA") => "KR",
+        _ => return None,
+    };
+    Some(code.to_string())
 }
 
 pub fn check_geofence_intrusions(state: &mut AppState) {
@@ -1071,6 +1307,7 @@ mod tests {
             callsign: cs.to_string(),
             domain: crate::types::Domain::Air,
             geo: crate::types::GeoPoint::new(lat, lon, Some(alt_ft * 0.3048)),
+            alt_geom: None,
             speed_kts: Some(380.0),
             heading_deg: Some(90.0),
             vertical_rate_fpm: None,
@@ -1113,6 +1350,7 @@ mod tests {
             callsign: "SHADOW OIL 1".to_string(),
             domain: crate::types::Domain::Sea,
             geo: crate::types::GeoPoint::new(36.0, 28.0, Some(0.0)),
+            alt_geom: None,
             speed_kts: Some(1.0),
             heading_deg: Some(0.0),
             vertical_rate_fpm: None,

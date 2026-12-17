@@ -285,6 +285,48 @@ pub struct AppState {
     pub gleif_results: Vec<GleifEntity>,
     pub gleif_running: bool,
     pub suncalc: SunCalcForm,
+
+    // SENTINEL v3 (ORACLE / AEGIS+): Korelasyon, Termal Kümeleme, Sweep Delta, Telegram OSINT, Makro, Kripto & CCTV
+    pub convergence_cards: Vec<crate::correlation::ConvergenceCard>,
+    pub thermal_clusters: Vec<crate::thermal_escalation::ThermalEscalationCluster>,
+    pub latest_delta: Option<crate::delta::SweepDeltaReport>,
+    pub last_sweep_snapshot: Option<crate::delta::SweepSnapshot>,
+    pub delta_seen_hashes: HashSet<String>,
+    pub delta_history: VecDeque<crate::delta::SweepDeltaReport>,
+    pub telegram_posts: RingBuffer<TelegramOsintPost>,
+    pub telegram_scroll: usize,
+    pub macro_quotes: Vec<MacroQuote>,
+    pub health_alerts: Vec<HealthAlertItem>,
+    pub macro_scroll: usize,
+    pub crypto_wallet_report: Option<CryptoWalletReport>,
+    pub crypto_wallet_running: bool,
+    pub ofac_crypto_count: usize,
+    pub hudson_rock_summary: Option<HudsonRockSummary>,
+    pub cctv_cameras: Vec<CctvCamera>,
+    pub show_cctv_layer: bool,
+    pub last_claim_verification: Option<ClaimVerificationReport>,
+    pub ops_bot_status: String,
+    pub ops_bot_muted_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_aoi_export_path: Option<String>,
+
+    // SENTINEL v5: Terrain LOS/Viewshed, CBRN, Forensics, Keyless EO/Wind/Marine/Space/Feodo & ChronoMap
+    pub stac_scenes: Vec<StacSceneItem>,
+    pub wind_grid: Vec<WindGridSample>,
+    pub marine_grid: Vec<MarineGridSample>,
+    pub rainviewer_frames: Vec<RainViewerFrame>,
+    pub wspr_spots: Vec<WsprSpot>,
+    pub drap_grid: Vec<DrapPoint>,
+    pub aurora_points: Vec<AuroraPoint>,
+    pub feodo_c2s: Vec<FeodoC2Node>,
+    pub viewshed_sites: Vec<crate::terrain::ViewshedSite>,
+    pub cbrn_sims: Vec<crate::cbrn::CbrnSimulation>,
+    pub forensics: crate::forensics::ForensicsState,
+    pub chrono_map_tool: ChronoMapState,
+    pub elevation_profile: Option<crate::terrain::ElevationProfileResult>,
+    pub terrain_hillshade_enabled: bool,
+    /// `0=Off, 1=Surface10m, 2=Jetstream250hPa, 3=MarineCurrents`
+    pub weather_flow_mode: u8,
+    pub rainviewer_enabled: bool,
     
     // SIGINT, Canlı KiwiSDR Alıcı ve EAM Akışı
     pub eam_messages: RingBuffer<EamMessage>,
@@ -629,6 +671,43 @@ impl AppState {
             gleif_results: Vec::new(),
             gleif_running: false,
             suncalc: SunCalcForm::default(),
+            convergence_cards: Vec::new(),
+            thermal_clusters: Vec::new(),
+            latest_delta: None,
+            last_sweep_snapshot: None,
+            delta_seen_hashes: HashSet::new(),
+            delta_history: VecDeque::with_capacity(24),
+            telegram_posts: RingBuffer::new(240),
+            telegram_scroll: 0,
+            macro_quotes: Vec::new(),
+            health_alerts: Vec::new(),
+            macro_scroll: 0,
+            crypto_wallet_report: None,
+            crypto_wallet_running: false,
+            ofac_crypto_count: 0,
+            hudson_rock_summary: None,
+            cctv_cameras: Vec::new(),
+            show_cctv_layer: false,
+            last_claim_verification: None,
+            ops_bot_status: "STANDBY".to_string(),
+            ops_bot_muted_until: None,
+            last_aoi_export_path: None,
+            stac_scenes: Vec::new(),
+            wind_grid: Vec::new(),
+            marine_grid: Vec::new(),
+            rainviewer_frames: Vec::new(),
+            wspr_spots: Vec::new(),
+            drap_grid: Vec::new(),
+            aurora_points: Vec::new(),
+            feodo_c2s: Vec::new(),
+            viewshed_sites: Vec::new(),
+            cbrn_sims: Vec::new(),
+            forensics: crate::forensics::ForensicsState::default(),
+            chrono_map_tool: ChronoMapState::default(),
+            elevation_profile: None,
+            terrain_hillshade_enabled: false,
+            weather_flow_mode: 0,
+            rainviewer_enabled: false,
             ui_lang,
             eam_messages: RingBuffer::new(100),
             radio_presets: vec![
@@ -765,6 +844,42 @@ impl AppState {
         if self.active_view != view {
             self.active_view = view;
         }
+    }
+
+    pub fn upsert_playbook(&mut self, rule: crate::playbooks::PlaybookRule) {
+        let mut engine = crate::playbooks::PlaybookEngine::from_rules(std::mem::take(&mut self.playbooks));
+        engine.upsert_playbook(rule);
+        self.playbooks = engine.rules;
+    }
+
+    pub fn delete_playbook(&mut self, name: &str) -> bool {
+        let mut engine = crate::playbooks::PlaybookEngine::from_rules(std::mem::take(&mut self.playbooks));
+        let removed = engine.delete_playbook(name);
+        self.playbooks = engine.rules;
+        removed
+    }
+
+    pub fn save_config(&mut self) -> anyhow::Result<PathBuf> {
+        self.config.sanitize();
+        self.station_lat = self.config.station.default_lat;
+        self.station_lon = self.config.station.default_lon;
+        self.audio_muted = !self.config.audio.enabled;
+        if let Some(lang_str) = self.config.ui.language.as_deref() {
+            let lang = crate::i18n::UiLang::from_str_lossy(lang_str);
+            self.ui_lang = lang;
+            crate::i18n::set_active_lang(lang);
+        }
+        self.config.save()
+    }
+
+    pub fn run_forensics(&mut self) {
+        let all_tracks: Vec<TargetTrack> = self.targets.iter().cloned().collect();
+        self.forensics.analyze(
+            &all_tracks,
+            &self.gnss_grid,
+            &self.dark_ships,
+            &self.marine_grid,
+        );
     }
 
     pub fn record_feed_ok(&mut self, name: &str, latency_ms: u64, record_count: usize) {
@@ -1368,6 +1483,7 @@ impl AppState {
                 continue;
             }
             any_valid = true;
+            self.forensics.record_track_sample(&track);
             let id = track.id.clone();
 
             if track.domain == Domain::Sea {
@@ -1479,6 +1595,7 @@ impl AppState {
         if !track.geo.lat.is_finite() || !track.geo.lon.is_finite() {
             return;
         }
+        self.forensics.record_track_sample(&track);
         let id = track.id.clone();
 
         if track.domain == Domain::Sea {
@@ -2753,6 +2870,7 @@ mod tests {
             callsign: id.to_string(),
             domain,
             geo: GeoPoint::new(lat, lon, Some(1000.0)),
+            alt_geom: None,
             speed_kts: Some(250.0),
             heading_deg: Some(90.0),
             vertical_rate_fpm: None,

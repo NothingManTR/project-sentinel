@@ -59,11 +59,11 @@ pub fn parse_dump1090_aircraft_json(raw: &str) -> Vec<TargetTrack> {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| hex.clone());
-        let alt_ft = ac
-            .get("alt_baro")
-            .and_then(|x| x.as_f64())
-            .or_else(|| ac.get("alt_geom").and_then(|x| x.as_f64()));
+        let alt_baro_ft = ac.get("alt_baro").and_then(|x| x.as_f64());
+        let alt_geom_ft = ac.get("alt_geom").and_then(|x| x.as_f64());
+        let alt_ft = alt_baro_ft.or(alt_geom_ft);
         let alt_m = alt_ft.map(|ft| ft * 0.3048);
+        let alt_geom = alt_geom_ft.map(|ft| ft * 0.3048);
         let gs = ac.get("gs").and_then(|x| x.as_f64());
         let track_deg = ac.get("track").and_then(|x| x.as_f64());
         let vrate = ac
@@ -88,6 +88,7 @@ pub fn parse_dump1090_aircraft_json(raw: &str) -> Vec<TargetTrack> {
             callsign,
             domain: Domain::Air,
             geo: GeoPoint::new(lat, lon, alt_m),
+            alt_geom,
             speed_kts: gs,
             heading_deg: track_deg,
             vertical_rate_fpm: vrate,

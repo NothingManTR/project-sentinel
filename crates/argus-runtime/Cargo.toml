@@ -1,0 +1,19 @@
+[package]
+name = "argus-runtime"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+argus-core = { workspace = true }
+argus-vault = { workspace = true }
+argus-ingest = { workspace = true }
+tokio = { workspace = true }
+ratatui = { workspace = true }
+chrono = { workspace = true }
+anyhow = { workspace = true }
+parking_lot = { workspace = true }
+rodio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+reqwest = { workspace = true }

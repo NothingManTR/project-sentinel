@@ -47,10 +47,76 @@ pub struct CoTravelerPair {
     pub last_seen: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TemporalStreamKind {
+    MilitaryFlights,
+    Vessels,
+    AisGaps,
+    SatelliteFires,
+    NewsVelocity,
+    TelegramBursts,
+}
+
+impl TemporalStreamKind {
+    pub fn key(&self) -> &'static str {
+        match self {
+            TemporalStreamKind::MilitaryFlights => "military_flights",
+            TemporalStreamKind::Vessels => "vessels",
+            TemporalStreamKind::AisGaps => "ais_gaps",
+            TemporalStreamKind::SatelliteFires => "satellite_fires",
+            TemporalStreamKind::NewsVelocity => "news_velocity",
+            TemporalStreamKind::TelegramBursts => "telegram_bursts",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        use crate::i18n::t;
+        match self {
+            TemporalStreamKind::MilitaryFlights => t("Askeri Ucuslar", "Military Flights"),
+            TemporalStreamKind::Vessels => t("Deniz Trafigi", "Vessels"),
+            TemporalStreamKind::AisGaps => t("AIS Karartma", "AIS Gaps"),
+            TemporalStreamKind::SatelliteFires => t("Uydu Yanginlari", "Satellite Fires"),
+            TemporalStreamKind::NewsVelocity => t("Haber Hizi", "News Velocity"),
+            TemporalStreamKind::TelegramBursts => t("Telegram Patlamasi", "Telegram Bursts"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TemporalSeverity {
+    Medium,
+    High,
+    Critical,
+}
+
+impl TemporalSeverity {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TemporalSeverity::Medium => "MEDIUM",
+            TemporalSeverity::High => "HIGH",
+            TemporalSeverity::Critical => "CRITICAL",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemporalAnomaly {
+    pub stream: TemporalStreamKind,
+    pub region: String,
+    pub current_count: f64,
+    pub expected_mean: f64,
+    pub z_score: f64,
+    pub severity: TemporalSeverity,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PolState {
     /// Key: "BASE_CODE:HH" (UTC saati)
     pub base_hourly: HashMap<String, BaseHourStat>,
+    /// Sentinel v3: 6-akışlı bölgesel temel çizgi deposu ("stream:REGION:HH")
+    #[serde(default)]
+    pub stream_baselines: HashMap<String, BaseHourStat>,
     /// Key: sıralı (min_id, max_id) -> ardışık birlikte seyir sayacı
     #[serde(skip)]
     pub pair_streaks: HashMap<(String, String), u32>,
@@ -60,6 +126,9 @@ pub struct PolState {
     /// Son tespit edilen Z-score üs sorti sıçramaları: (base_code, base_name, cur_count, mean, zscore)
     #[serde(skip)]
     pub active_surges: Vec<(String, String, usize, f64, f64)>,
+    /// Son tespit edilen 6-akışlı bölgesel Z-skor anomalileri
+    #[serde(skip)]
+    pub active_temporal_anomalies: Vec<TemporalAnomaly>,
 }
 
 impl PolState {
@@ -204,6 +273,62 @@ impl PolState {
         self.active_cotravelers = active.clone();
         active
     }
+
+    /// Sentinel v3 (WorldMonitor `temporal-baseline.ts` esinli): 6 istihbarat akışını bölgesel/küresel
+    /// saatlik Welford Z-skoru ile değerlendirir (`Z >= 2.0 HIGH`, `Z >= 3.0 CRITICAL`).
+    pub fn evaluate_temporal_anomalies(
+        &mut self,
+        observations: &[(TemporalStreamKind, String, f64)],
+        now: DateTime<Utc>,
+    ) -> Vec<TemporalAnomaly> {
+        let hr = now.hour();
+        let mut anomalies = Vec::new();
+        for (stream, region, val) in observations {
+            if !val.is_finite() || *val < 0.0 {
+                continue;
+            }
+            let key = format!("{}:{}:{:02}", stream.key(), region, hr);
+            let stat = self.stream_baselines.entry(key).or_default();
+            let prev_mean = stat.mean;
+            if let Some(z) = stat.update_and_zscore(*val) {
+                let min_jump = (*val - prev_mean) >= 2.0 && *val >= prev_mean * 1.25;
+                if z >= 1.75 && *val >= 3.0 && min_jump {
+                    let severity = if z >= 3.0 {
+                        TemporalSeverity::Critical
+                    } else if z >= 2.0 {
+                        TemporalSeverity::High
+                    } else {
+                        TemporalSeverity::Medium
+                    };
+                    let msg = format!(
+                        "{} [{}]: {:.0} (exp {:.1}, Z={:.2})",
+                        stream.label(),
+                        region,
+                        val,
+                        prev_mean,
+                        z
+                    );
+                    anomalies.push(TemporalAnomaly {
+                        stream: *stream,
+                        region: region.clone(),
+                        current_count: *val,
+                        expected_mean: (prev_mean * 10.0).round() / 10.0,
+                        z_score: (z * 100.0).round() / 100.0,
+                        severity,
+                        message: msg,
+                    });
+                }
+            }
+        }
+        anomalies.sort_by(|a, b| {
+            b.z_score
+                .partial_cmp(&a.z_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        anomalies.truncate(16);
+        self.active_temporal_anomalies = anomalies.clone();
+        anomalies
+    }
 }
 
 #[cfg(test)]
@@ -217,6 +342,7 @@ mod tests {
             callsign: id.to_uppercase(),
             domain: Domain::Air,
             geo: GeoPoint::new(lat, lon, Some(9000.0)),
+            alt_geom: None,
             speed_kts: Some(spd),
             heading_deg: Some(hdg),
             vertical_rate_fpm: None,
@@ -261,5 +387,31 @@ mod tests {
         let pairs = pol.evaluate_cotravelers(&[&a, &b], now);
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].streak, 3);
+    }
+
+    #[test]
+    fn test_temporal_six_stream_baseline_zscore() {
+        let mut pol = PolState::default();
+        let now = Utc::now();
+        for _ in 0..6 {
+            let _ = pol.evaluate_temporal_anomalies(
+                &[
+                    (TemporalStreamKind::TelegramBursts, "GLOBAL".into(), 2.0),
+                    (TemporalStreamKind::SatelliteFires, "EASTMED".into(), 10.0),
+                ],
+                now,
+            );
+        }
+        let anom = pol.evaluate_temporal_anomalies(
+            &[
+                (TemporalStreamKind::TelegramBursts, "GLOBAL".into(), 18.0),
+                (TemporalStreamKind::SatelliteFires, "EASTMED".into(), 11.0),
+            ],
+            now,
+        );
+        assert_eq!(anom.len(), 1);
+        assert_eq!(anom[0].stream, TemporalStreamKind::TelegramBursts);
+        assert_eq!(anom[0].severity, TemporalSeverity::Critical);
+        assert!(anom[0].z_score >= 3.0);
     }
 }

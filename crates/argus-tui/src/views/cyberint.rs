@@ -138,8 +138,59 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
     );
     frame.render_widget(query_p, chunks[0]);
 
-    // 2. Taranan Host Detayı
-    let host_info_lines = if let Some(info) = state
+    // 2. Taranan Host / Kripto / Hudson Rock Detayı
+    let host_info_lines = if let Some(ref w) = state.crypto_wallet_report {
+        let sdn_span = if w.ofac_sanctioned {
+            Span::styled(
+                " [SANCTIONED — US OFAC SDN] ",
+                Style::default()
+                    .fg(TELETEXT_WHITE)
+                    .bg(TELETEXT_RED)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::styled(
+                " [OFAC SDN: CLEAN] ",
+                Style::default()
+                    .fg(TELETEXT_BLACK)
+                    .bg(TELETEXT_GREEN)
+                    .add_modifier(Modifier::BOLD),
+            )
+        };
+        let tx_line = if w.recent_txs.is_empty() {
+            "-".to_string()
+        } else {
+            w.recent_txs.join(" | ")
+        };
+        vec![
+            Line::from(vec![
+                Span::styled(
+                    format!("{} WALLET: ", w.chain),
+                    Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(&w.address, Style::default().fg(TELETEXT_YELLOW)),
+                Span::raw(" "),
+                sdn_span,
+            ]),
+            Line::from(vec![
+                Span::styled(t("Bakiye: ", "Balance: "), Style::default().fg(FG_MUTED)),
+                Span::styled(
+                    format!("{:.6} {}", w.balance_native, w.chain),
+                    Style::default().fg(TELETEXT_GREEN).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" │ TX: ", Style::default().fg(FG_MUTED)),
+                Span::styled(format!("{}", w.tx_count), Style::default().fg(FG_PRIMARY)),
+                Span::styled(
+                    format!(" │ OFAC DB: {} addr", state.ofac_crypto_count),
+                    Style::default().fg(FG_MUTED),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled(t("Son Islemler: ", "Recent TXs: "), Style::default().fg(FG_MUTED)),
+                Span::styled(tx_line, Style::default().fg(FG_SECONDARY)),
+            ]),
+        ]
+    } else if let Some(info) = state
         .shodan_recon_cache
         .get(&state.shodan_input_ip)
         .or_else(|| state.shodan_recon_cache.get(state.shodan_input_ip.trim()))
@@ -149,6 +200,11 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
         let tags_str = if info.tags.is_empty() { "-".to_string() } else { info.tags.join(", ") };
         let cpes_str = if info.cpes.is_empty() { "-".to_string() } else { info.cpes.join(", ") };
         let vulns_str = if info.vulns.is_empty() { "Bilinen CVE yok".to_string() } else { info.vulns.join(", ") };
+        let hr_note = state
+            .hudson_rock_summary
+            .as_ref()
+            .map(|h| format!(" │ HudsonRock: {}", h.summary))
+            .unwrap_or_default();
         vec![
             Line::from(vec![
                 Span::styled("IP: ", Style::default().fg(FG_MUTED)),
@@ -169,8 +225,9 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
             Line::from(vec![
                 Span::styled("CPE: ", Style::default().fg(FG_MUTED)),
                 Span::styled(cpes_str, Style::default().fg(FG_SECONDARY)),
-                Span::styled(" │ Zafiyetler (CVE): ", Style::default().fg(FG_MUTED)),
+                Span::styled(" │ CVE: ", Style::default().fg(FG_MUTED)),
                 Span::styled(vulns_str, Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD)),
+                Span::styled(hr_note, Style::default().fg(TELETEXT_MAGENTA)),
             ]),
         ]
     } else if !state.gleif_results.is_empty() {
@@ -188,7 +245,10 @@ pub fn render_cyberint_view(frame: &mut Frame, area: Rect, state: &mut AppState)
         glines
     } else {
         vec![Line::from(Span::styled(
-            "Hedef IP veya Kurum Adi yazin: [Enter] Shodan+BGP | [Ctrl+P] Graph Pivot | [GLEIF LEI] Sirket/Armator Sorgusu",
+            t(
+                "IP, Domain, BTC/ETH Cuzdan veya MAC yazin: [Enter] Akilli Tara (Shodan/Kripto+OFAC/MAC) | [Ctrl+P] Pivot | [GLEIF LEI]",
+                "Enter IP, Domain, BTC/ETH Wallet, or MAC: [Enter] Smart Recon (Shodan/Crypto+OFAC/MAC) | [Ctrl+P] Pivot | [GLEIF LEI]",
+            ),
             Style::default().fg(FG_SECONDARY),
         ))]
     };

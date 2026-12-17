@@ -357,6 +357,7 @@ mod tests {
             callsign: "UNKNOWN".into(),
             domain: Domain::Sea,
             geo: GeoPoint::new(41.1, 29.0, None),
+            alt_geom: None,
             speed_kts: Some(10.0),
             heading_deg: Some(180.0),
             vertical_rate_fpm: None,

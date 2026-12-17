@@ -57,6 +57,10 @@ pub fn render_osint_view(frame: &mut Frame, area: Rect, state: &mut AppState) {
 
     if state.news_filter == 5 {
         render_conflict_table(frame, chunks[3], state);
+    } else if state.news_filter == 6 {
+        render_telegram_osint_table(frame, chunks[3], state);
+    } else if state.news_filter == 7 {
+        render_macro_markets_table(frame, chunks[3], state);
     } else {
         render_news_table(frame, chunks[3], state);
     }
@@ -384,6 +388,7 @@ fn render_osint_filter_bar(frame: &mut Frame, area: Rect, state: &mut AppState) 
                 HitTarget::OsintCategory(5),
             );
             cat_spans.push(Span::styled(conflict_lbl, conflict_style));
+            cat_x += cw;
         } else if avail >= 4 {
             let clipped: String = conflict_lbl.chars().take(avail as usize).collect();
             let clipped_w = clipped.chars().count() as u16;
@@ -397,6 +402,48 @@ fn render_osint_filter_bar(frame: &mut Frame, area: Rect, state: &mut AppState) 
                 HitTarget::OsintCategory(5),
             );
             cat_spans.push(Span::styled(clipped, conflict_style));
+            cat_x += clipped_w;
+        }
+
+        // Sentinel v3: [6:TG] Telegram OSINT + [7:MAKRO] Piyasa Radarı sekmeleri
+        for (tab_id, lbl, col) in [
+            (
+                6usize,
+                format!("[6:TG({})]", state.telegram_posts.len()),
+                TELETEXT_CYAN,
+            ),
+            (
+                7usize,
+                format!(
+                    "[7:{}({})]",
+                    argus_core::i18n::t("MAKRO", "MACRO"),
+                    state.macro_quotes.len()
+                ),
+                TELETEXT_GREEN,
+            ),
+        ] {
+            let w = lbl.chars().count() as u16;
+            if cat_x + 1 + w <= max_x {
+                cat_spans.push(Span::raw(" "));
+                cat_x += 1;
+                let st_tab = if state.news_filter == tab_id {
+                    Style::default()
+                        .fg(TELETEXT_BLACK)
+                        .bg(col)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                        .fg(col)
+                        .bg(BG_SURFACE)
+                        .add_modifier(Modifier::BOLD)
+                };
+                state.hit_tester.register(
+                    Rect { x: cat_x, y: cat_y, width: w, height: 1 },
+                    HitTarget::OsintCategory(tab_id),
+                );
+                cat_spans.push(Span::styled(lbl, st_tab));
+                cat_x += w;
+            }
         }
     }
 
@@ -673,6 +720,203 @@ fn render_news_table(frame: &mut Frame, table_area: Rect, state: &mut AppState) 
     );
     frame.render_widget(tbl, table_area);
     render_table_scrollbar(frame, table_area, total_items, visible_rows, scroll);
+}
+
+fn render_telegram_osint_table(frame: &mut Frame, table_area: Rect, state: &mut AppState) {
+    use argus_core::i18n::t;
+    let q = state.search_query.trim().to_lowercase();
+    let posts: Vec<_> = state
+        .telegram_posts
+        .iter()
+        .rev()
+        .filter(|p| {
+            q.is_empty()
+                || p.channel.to_lowercase().contains(&q)
+                || p.text.to_lowercase().contains(&q)
+                || p.location_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&q)
+        })
+        .cloned()
+        .collect();
+
+    let total = posts.len();
+    let visible = table_area.height.saturating_sub(3) as usize;
+    let scroll = state.telegram_scroll.min(total.saturating_sub(1));
+    state.telegram_scroll = scroll;
+    let offset = if scroll >= visible && visible > 0 {
+        scroll + 1 - visible
+    } else {
+        0
+    };
+
+    let header = Row::new([
+        Cell::from(t("KANAL", "CHANNEL")).style(Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD)),
+        Cell::from(t("KONUM", "LOC")).style(Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD)),
+        Cell::from(t("GOR.", "VIEWS")).style(Style::default().fg(FG_MUTED)),
+        Cell::from(t("MESAJ (t.me/s/ SIFIR-ANAHTAR)", "POST (t.me/s/ ZERO-KEY)")).style(Style::default().fg(FG_PRIMARY).add_modifier(Modifier::BOLD)),
+    ])
+    .height(1)
+    .style(Style::default().bg(BG_SURFACE));
+
+    let rows: Vec<Row> = posts
+        .iter()
+        .skip(offset)
+        .take(visible.max(1))
+        .enumerate()
+        .map(|(i, p)| {
+            let abs = offset + i;
+            let sel = abs == scroll;
+            let bg = if sel { BG_SURFACE } else if p.is_breaking { BG_PANEL } else { BG_PRIMARY };
+            let loc = p
+                .location_name
+                .as_deref()
+                .or(p.country_code.as_deref())
+                .unwrap_or("-");
+            let views = p
+                .views
+                .map(|v| if v >= 1000 { format!("{:.1}K", v as f64 / 1000.0) } else { v.to_string() })
+                .unwrap_or_else(|| "-".to_string());
+            let prefix = if p.is_breaking { "[BREAKING] " } else { "" };
+            let head = format!("{}{}", prefix, p.headline);
+            Row::new([
+                Cell::from(format!("@{}", p.channel)).style(Style::default().fg(TELETEXT_CYAN)),
+                Cell::from(loc.to_string()).style(Style::default().fg(TELETEXT_YELLOW)),
+                Cell::from(views).style(Style::default().fg(FG_MUTED)),
+                Cell::from(head).style(Style::default().fg(if p.is_breaking { TELETEXT_RED } else { FG_PRIMARY })),
+            ])
+            .style(Style::default().bg(bg))
+        })
+        .collect();
+
+    let tbl = Table::new(
+        rows,
+        [
+            Constraint::Length(16),
+            Constraint::Length(14),
+            Constraint::Length(7),
+            Constraint::Min(28),
+        ],
+    )
+    .header(header)
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_ACTIVE))
+            .title(format!(
+                " [ PUBLIC TELEGRAM OSINT ({}/{}) ] ",
+                (scroll + 1).min(total),
+                total
+            ))
+            .style(Style::default().bg(BG_PRIMARY).fg(FG_PRIMARY)),
+    );
+    frame.render_widget(tbl, table_area);
+    render_table_scrollbar(frame, table_area, total, visible, scroll);
+}
+
+fn render_macro_markets_table(frame: &mut Frame, table_area: Rect, state: &mut AppState) {
+    use argus_core::i18n::t;
+    let split = if !state.health_alerts.is_empty() && table_area.height >= 14 {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
+            .split(table_area)
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(100), Constraint::Length(0)])
+            .split(table_area)
+    };
+
+    let header = Row::new([
+        Cell::from(t("SEMBOL", "SYMBOL")).style(Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD)),
+        Cell::from(t("VARLIK", "ASSET")).style(Style::default().fg(FG_PRIMARY).add_modifier(Modifier::BOLD)),
+        Cell::from(t("KAT.", "CAT")).style(Style::default().fg(FG_MUTED)),
+        Cell::from(t("FIYAT", "PRICE")).style(Style::default().fg(TELETEXT_YELLOW).add_modifier(Modifier::BOLD)),
+        Cell::from(t("DEGISIM", "CHANGE")).style(Style::default().fg(TELETEXT_GREEN).add_modifier(Modifier::BOLD)),
+    ])
+    .height(1)
+    .style(Style::default().bg(BG_SURFACE));
+
+    let rows: Vec<Row> = state
+        .macro_quotes
+        .iter()
+        .map(|q| {
+            let ch_col = if q.change_pct >= 1.5 {
+                TELETEXT_GREEN
+            } else if q.change_pct <= -1.5 {
+                TELETEXT_RED
+            } else {
+                TELETEXT_YELLOW
+            };
+            Row::new([
+                Cell::from(q.symbol.clone()).style(Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD)),
+                Cell::from(q.name.clone()).style(Style::default().fg(FG_PRIMARY)),
+                Cell::from(q.category.clone()).style(Style::default().fg(FG_MUTED)),
+                Cell::from(format!("{:.2} {}", q.price, q.currency)).style(Style::default().fg(TELETEXT_YELLOW)),
+                Cell::from(format!("{:+.2}%", q.change_pct)).style(Style::default().fg(ch_col).add_modifier(Modifier::BOLD)),
+            ])
+        })
+        .collect();
+
+    let tbl = Table::new(
+        rows,
+        [
+            Constraint::Length(12),
+            Constraint::Min(18),
+            Constraint::Length(11),
+            Constraint::Length(14),
+            Constraint::Length(10),
+        ],
+    )
+    .header(header)
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_ACTIVE))
+            .title(format!(
+                " [ {} ({}) — YAHOO FINANCE v8 / FRED ] ",
+                t("MAKRO & PIYASA JEOPOLITIK RADARI", "MACRO & MARKET GEOPOLITICAL RADAR"),
+                state.macro_quotes.len()
+            ))
+            .style(Style::default().bg(BG_PRIMARY).fg(FG_PRIMARY)),
+    );
+    frame.render_widget(tbl, split[0]);
+
+    if split[1].height >= 4 {
+        let h_lines: Vec<Line> = state
+            .health_alerts
+            .iter()
+            .take(split[1].height.saturating_sub(2) as usize)
+            .map(|h| {
+                Line::from(vec![
+                    Span::styled(
+                        format!("[{}] ", h.source),
+                        Style::default().fg(TELETEXT_MAGENTA).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("{} — ", h.region), Style::default().fg(TELETEXT_YELLOW)),
+                    Span::styled(h.title.clone(), Style::default().fg(FG_PRIMARY)),
+                ])
+            })
+            .collect();
+        let hp = Paragraph::new(h_lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(BORDER_DIM))
+                .title(format!(
+                    " [ {} ({}) ] ",
+                    t("INSANI KRIZ & SAGLIK UYARILARI (WHO / RELIEFWEB)", "HUMANITARIAN & HEALTH ALERTS (WHO / RELIEFWEB)"),
+                    state.health_alerts.len()
+                ))
+                .style(Style::default().bg(BG_PANEL)),
+        );
+        frame.render_widget(hp, split[1]);
+    }
 }
 
 fn render_table_scrollbar(

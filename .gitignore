@@ -2,6 +2,7 @@
 **/*.rs.bk
 *.log
 /argus
+/argus-gui
 config.toml
 notes.txt
 sentinel_report_*.md

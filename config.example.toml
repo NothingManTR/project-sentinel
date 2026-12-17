@@ -1,6 +1,6 @@
-# Project Sentinel v2 (argus-osint) Configuration Template
+# Project Sentinel v3 (argus-osint) Configuration Template
 # Copy to `config.toml` (git-ignored) and fill in optional keys as needed.
-# All 30+ core OSINT/ADS-B/SATINT/SIGINT/Cyber/Geo/POI/GLEIF feeds work out-of-the-box with ZERO keys!
+# All 35+ core OSINT/ADS-B/SATINT/SIGINT/Telegram/Macro/Crypto/Cyber/Geo/CCTV feeds work out-of-the-box with ZERO keys!
 
 [ui]
 # Interface language: "en" (English) or "tr" (Turkish)
@@ -19,13 +19,27 @@ auto_ip_location = true
 aisstream_key = ""         # Optional: live global AIS WebSocket (aisstream.io — free tier)
 nasa_firms_key = ""        # Optional: NASA FIRMS VIIRS thermal hotspots (free MAP_KEY)
 shodan_key = ""            # Optional: Shodan API (free InternetDB + RIPE BGP work without key)
-gemini_key = ""            # Optional: Google Gemini API for AI SITREP & Red-Cell analysis
+gemini_key = ""            # Optional: Google Gemini API for AI SITREP & OI Forecast
 gemini_model = "gemini-3.8-flash"
 ollama_url = ""            # Optional: local air-gapped Ollama URL (e.g. "http://127.0.0.1:11434")
 ollama_model = "llama3.1"
 openweather_key = ""       # Optional: OpenWeatherMap METAR/wind overlay
 flightaware_key = ""       # Optional: FlightAware AeroAPI (free hexdb.io works without key)
 local_adsb_url = ""        # Optional: local RTL-SDR dump1090/readsb aircraft.json URL
+fred_key = ""              # Optional: free FRED API key for 10Y-2Y & HY credit spread
+
+[llm]
+# Optional Multi-Provider LLM Router (overrides gemini_key/ollama_url when set)
+# Supported: "gemini", "ollama", "openai", "anthropic", "openrouter", "groq", "deepseek", "mistral"
+provider = ""
+api_key = ""
+model = ""
+base_url = ""
+
+[osint]
+# Optional: Custom public Telegram channels (without @) for keyless t.me/s/ OSINT scraping.
+# Leave empty to use built-in curated geopolitical OSINT channels.
+telegram_channels = []
 
 [acled]
 # Optional: ACLED credentials (GDELT kinetic conflict feed works out-of-the-box without credentials)
@@ -40,5 +54,8 @@ volume = 0.5
 
 [notifications]
 desktop_enabled = true
-webhook_url = ""           # Optional: Discord/Slack/Generic webhook URL for critical alerts
+webhook_url = ""           # Optional: Generic webhook URL for critical alerts
+discord_webhook_url = ""   # Optional: Discord Rich Embed webhook (FLASH=Red, PRIORITY=Amber, ROUTINE=Blue)
+telegram_bot_token = ""    # Optional: 2-Way Telegram Ops Bot token (@BotFather)
+telegram_chat_id = ""      # Optional: Authorized Telegram chat_id whitelist (/status, /brief, /delta, /query, /mute)
 cooldown_secs = 300

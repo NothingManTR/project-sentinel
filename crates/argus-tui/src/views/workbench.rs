@@ -63,8 +63,8 @@ pub fn render_workbench_view(frame: &mut Frame, area: Rect, state: &mut AppState
             pill(exp_lbl, TELETEXT_BLACK, TELETEXT_YELLOW),
             Span::styled(
                 t(
-                    "  │  Oklar: Hucre  │  Space: Puan (++/+/-/--)  │  A/1: Admiralty",
-                    "  │  Arrows: Cell  │  Space: Rate (++/+/-/--)  │  A/1: Admiralty",
+                    "  │  Oklar: Hucre │ Space: Puan │ A/1: Admiralty │ V: Iddia Dogrula │ O: OI Tahmin",
+                    "  │  Arrows: Cell │ Space: Rate │ A/1: Admiralty │ V: Verify Claim │ O: OI Forecast",
                 ),
                 Style::default().fg(FG_MUTED),
             ),

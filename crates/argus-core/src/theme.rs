@@ -353,7 +353,7 @@ pub fn palette_for(optics: SensorOptics) -> ThemePalette {
 }
 
 /// FLIR Ironbow termal renk eğrisi (0.0 = soğuk siyah/mor -> 1.0 = sıcak sarı/beyaz)
-fn ironbow_rgb(t: f32) -> (u8, u8, u8) {
+pub fn ironbow_rgb(t: f32) -> (u8, u8, u8) {
     let t = t.clamp(0.0, 1.0);
     // 5 duraklı Ironbow paleti: (10,6,26) -> (88,16,120) -> (196,42,72) -> (248,148,28) -> (255,248,214)
     const STOPS: [(f32, [f32; 3]); 5] = [
@@ -450,6 +450,72 @@ fn remap_color(c: Color, pal: &ThemePalette, optics: SensorOptics) -> Color {
         Color::Rgb(r, g, b) => apply_map_optics((r, g, b), optics),
         other => other,
     }
+}
+
+/// `ratatui::style::Color` değerini `(u8, u8, u8)` RGB üçlüsüne çevirir (GUI/doku çizicileri için).
+#[inline]
+pub fn color_to_rgb(c: Color) -> (u8, u8, u8) {
+    match c {
+        Color::Rgb(r, g, b) => (r, g, b),
+        Color::Black => (15, 17, 21),
+        Color::White => (220, 224, 230),
+        Color::Red => (196, 94, 90),
+        Color::Green => (106, 170, 128),
+        Color::Yellow => (204, 170, 96),
+        Color::Cyan => (118, 162, 194),
+        Color::Magenta => (152, 132, 178),
+        _ => (148, 156, 168),
+    }
+}
+
+/// UI'dan bağımsız tam RGB tema paleti (GUI / egui doğrudan tüketir)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThemePaletteRgb {
+    pub bg_primary: (u8, u8, u8),
+    pub bg_panel: (u8, u8, u8),
+    pub bg_surface: (u8, u8, u8),
+    pub bg_highlight: (u8, u8, u8),
+    pub border_dim: (u8, u8, u8),
+    pub border_active: (u8, u8, u8),
+    pub fg_primary: (u8, u8, u8),
+    pub fg_secondary: (u8, u8, u8),
+    pub fg_muted: (u8, u8, u8),
+    pub yellow: (u8, u8, u8),
+    pub cyan: (u8, u8, u8),
+    pub green: (u8, u8, u8),
+    pub red: (u8, u8, u8),
+    pub magenta: (u8, u8, u8),
+}
+
+impl ThemePalette {
+    pub fn to_rgb(self) -> ThemePaletteRgb {
+        ThemePaletteRgb {
+            bg_primary: color_to_rgb(self.bg_primary),
+            bg_panel: color_to_rgb(self.bg_panel),
+            bg_surface: color_to_rgb(self.bg_surface),
+            bg_highlight: color_to_rgb(self.bg_highlight),
+            border_dim: color_to_rgb(self.border_dim),
+            border_active: color_to_rgb(self.border_active),
+            fg_primary: color_to_rgb(self.fg_primary),
+            fg_secondary: color_to_rgb(self.fg_secondary),
+            fg_muted: color_to_rgb(self.fg_muted),
+            yellow: color_to_rgb(self.yellow),
+            cyan: color_to_rgb(self.cyan),
+            green: color_to_rgb(self.green),
+            red: color_to_rgb(self.red),
+            magenta: color_to_rgb(self.magenta),
+        }
+    }
+}
+
+pub fn palette_rgb_for(optics: SensorOptics) -> ThemePaletteRgb {
+    palette_for(optics).to_rgb()
+}
+
+/// Herhangi bir ham harita/piksel RGB değerini aktif sensör optiğine `(r, g, b)` olarak dönüştürür.
+#[inline]
+pub fn apply_map_optics_rgb(rgb: (u8, u8, u8), optics: SensorOptics) -> (u8, u8, u8) {
+    color_to_rgb(apply_map_optics(rgb, optics))
 }
 
 /// Çizim sonunda tüm terminal tamponunu aktif sensör optik paletine dönüştürür (< 0.05 ms).

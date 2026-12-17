@@ -62,10 +62,15 @@ const WEB_MAP_HTML: &str = r#"<!DOCTYPE html>
 <script>
 const map = L.map('map', { preferCanvas: true }).setView([36.0, 32.0], 3);
 const canvasRenderer = L.canvas({ padding: 0.5 });
-const darkLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 18, attribution: 'CartoDB / OSM' }).addTo(map);
-const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18 });
-const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 });
-L.control.layers({ "Karanlik Taktik (CartoDB)": darkLayer, "Uydu (Esri)": satLayer, "OpenStreetMap": osmLayer }).addTo(map);
+const darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, attribution: 'Esri Dark Gray Canvas' });
+const darkRefLayer = L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16 });
+const darkLayer = L.layerGroup([darkBaseLayer, darkRefLayer]).addTo(map);
+const satBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: 'Esri World Imagery' });
+const satRefLayer = L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18 });
+const satLayer = L.layerGroup([satBaseLayer, satRefLayer]);
+const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: 'OpenStreetMap' });
+const topoLayer = L.tileLayer('https://a.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: 'OpenTopoMap' });
+L.control.layers({ "Karanlik Taktik (Esri)": darkLayer, "Uydu Hibrit (Esri)": satLayer, "OpenStreetMap": osmLayer, "Topografik (OpenTopo)": topoLayer }).addTo(map);
 
 const layerGroup = L.layerGroup().addTo(map);
 const cableGroup = L.layerGroup().addTo(map);
@@ -990,6 +995,7 @@ mod tests {
                 callsign: "THY1".to_string(),
                 domain: Domain::Air,
                 geo: GeoPoint::new(41.05, 29.05, Some(9000.0)),
+                alt_geom: None,
                 speed_kts: Some(420.0),
                 heading_deg: Some(90.0),
                 vertical_rate_fpm: None,
@@ -1162,5 +1168,17 @@ mod tests {
         assert_eq!(v["jams"].as_array().map(|a| a.len()), Some(1));
 
         let _ = srv.await;
+    }
+
+    #[test]
+    fn test_web_map_html_uses_esri_dark_hybrid_without_cartodb() {
+        assert!(!WEB_MAP_HTML.contains("cartocdn"));
+        assert!(!WEB_MAP_HTML.contains("CartoDB"));
+        assert!(WEB_MAP_HTML.contains(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+        ));
+        assert!(WEB_MAP_HTML.contains(
+            "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"
+        ));
     }
 }

@@ -219,6 +219,83 @@ pub fn match_playbook_rule(
     true
 }
 
+pub fn save_playbooks(rules: &[PlaybookRule]) -> anyhow::Result<()> {
+    let path = default_playbooks_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let cfg = PlaybookConfig {
+        rule: rules.to_vec(),
+    };
+    let toml_str = toml::to_string_pretty(&cfg)?;
+    fs::write(path, toml_str)?;
+    Ok(())
+}
+
+/// Stateful Playbook CRUD & evaluation engine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlaybookEngine {
+    pub rules: Vec<PlaybookRule>,
+}
+
+impl PlaybookEngine {
+    pub fn new() -> Self {
+        Self {
+            rules: load_or_default_playbooks(),
+        }
+    }
+
+    pub fn from_rules(rules: Vec<PlaybookRule>) -> Self {
+        Self { rules }
+    }
+
+    pub fn upsert_playbook(&mut self, rule: PlaybookRule) {
+        if let Some(existing) = self
+            .rules
+            .iter_mut()
+            .find(|r| r.name.eq_ignore_ascii_case(&rule.name))
+        {
+            *existing = rule;
+        } else {
+            self.rules.push(rule);
+        }
+    }
+
+    pub fn delete_playbook(&mut self, name: &str) -> bool {
+        let before = self.rules.len();
+        self.rules.retain(|r| !r.name.eq_ignore_ascii_case(name));
+        self.rules.len() != before
+    }
+
+    pub fn toggle_playbook(&mut self, name: &str) -> bool {
+        if let Some(rule) = self
+            .rules
+            .iter_mut()
+            .find(|r| r.name.eq_ignore_ascii_case(name))
+        {
+            rule.enabled = !rule.enabled;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn evaluate(
+        &self,
+        track: &TargetTrack,
+        sanctioned_ids: &HashSet<String>,
+    ) -> Vec<&PlaybookRule> {
+        self.rules
+            .iter()
+            .filter(|r| match_playbook_rule(r, track, sanctioned_ids))
+            .collect()
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        save_playbooks(&self.rules)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +311,7 @@ mod tests {
             callsign: "SHADOW VESSEL".into(),
             domain: Domain::Sea,
             geo: GeoPoint::new(41.15, 29.08, None),
+            alt_geom: None,
             speed_kts: Some(11.0),
             heading_deg: Some(180.0),
             vertical_rate_fpm: None,
@@ -255,5 +333,25 @@ mod tests {
         let mut case = CaseRecord::default();
         case.add_evidence("TARGET", Some("273999111".into()), "Sanctioned tanker near Bosphorus");
         assert_eq!(case.items.len(), 1);
+
+        let mut engine = PlaybookEngine::from_rules(rules);
+        let init_len = engine.rules.len();
+        engine.upsert_playbook(PlaybookRule {
+            name: "Test Rule".into(),
+            enabled: true,
+            domain: "air".into(),
+            military_only: true,
+            sanctioned_only: false,
+            max_alt_ft: None,
+            near_lat: None,
+            near_lon: None,
+            radius_km: None,
+            actions: vec!["flash_alert".into()],
+        });
+        assert_eq!(engine.rules.len(), init_len + 1);
+        assert!(engine.toggle_playbook("test rule"));
+        assert!(!engine.rules.last().unwrap().enabled);
+        assert!(engine.delete_playbook("test rule"));
+        assert_eq!(engine.rules.len(), init_len);
     }
 }

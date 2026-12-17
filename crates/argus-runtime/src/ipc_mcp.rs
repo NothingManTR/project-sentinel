@@ -263,6 +263,59 @@ pub fn mcp_tools_schema() -> Value {
                 },
                 "required": ["query"]
             }
+        },
+        {
+            "name": "get_convergence_cards",
+            "description": "Coklu-katman Yakinsama / Korelasyon Motoru kartlarini (0-100 skor, trend, kanitlar) ve Termal Eskalasyon kumelerini dondurur.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "limit": { "type": "integer", "default": 10 } }
+            }
+        },
+        {
+            "name": "get_sweep_delta",
+            "description": "Son tarama dongusu Sweep Delta raporunu (eskalasyon/de-eskalasyon, tehdit hizi, FLASH/PRIORITY/ROUTINE kademesi) ve 6-akisli Z-skor anomalilerini dondurur.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "query_telegram_osint",
+            "description": "Anahtarsiz Public Telegram OSINT kanallarindan jeoparsed son gonderileri filtreler.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "breaking_only": { "type": "boolean", "default": false },
+                    "limit": { "type": "integer", "default": 15 }
+                }
+            }
+        },
+        {
+            "name": "get_macro_markets",
+            "description": "Sifir-anahtar Yahoo Finance v8 / FRED jeopolitik makro piyasa radari (Brent, WTI, Altin, VIX, TLT, HYG, BTC) ve WHO/ReliefWeb insani uyarilari dondurur.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "trace_crypto_wallet",
+            "description": "BTC (Blockstream) veya ETH (Blockscout) cuzdan adresini sorgular ve US OFAC SDN yaptirim listesiyle capraz kontrol eder.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "address": { "type": "string" } },
+                "required": ["address"]
+            }
+        },
+        {
+            "name": "verify_claim",
+            "description": "Verilen bir haber/Telegram iddiasini canli fiziksel telemetriye (ADS-B, AIS, FIRMS, GNSS, Deprem, ACLED, Polymarket) karsi capraz dogrular ve NATO Admiralty notu onerir.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "claim": { "type": "string" },
+                    "location": { "type": "string" },
+                    "lat": { "type": "number" },
+                    "lon": { "type": "number" }
+                },
+                "required": ["claim"]
+            }
         }
     ])
 }
@@ -709,6 +762,96 @@ pub fn handle_tool_dispatch(state: &Arc<RwLock<AppState>>, req: &Value) -> Value
             });
             json!({ "ok": true, "data": { "queued_query": q, "status": "GLEIF LEI sorgusu baslatildi" } })
         }
+        "get_convergence_cards" => {
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10).clamp(1, 30) as usize;
+            let st = state.read();
+            let cards: Vec<_> = st.convergence_cards.iter().take(limit).cloned().collect();
+            let thermal: Vec<_> = st.thermal_clusters.iter().take(limit).cloned().collect();
+            json!({
+                "ok": true,
+                "data": {
+                    "convergence_cards": cards,
+                    "thermal_clusters": thermal
+                }
+            })
+        }
+        "get_sweep_delta" => {
+            let st = state.read();
+            json!({
+                "ok": true,
+                "data": {
+                    "latest_delta": st.latest_delta,
+                    "temporal_anomalies": st.pol_state.active_temporal_anomalies,
+                    "history_count": st.delta_history.len()
+                }
+            })
+        }
+        "query_telegram_osint" => {
+            let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+            let breaking_only = args.get("breaking_only").and_then(|v| v.as_bool()).unwrap_or(false);
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(15).clamp(1, 50) as usize;
+            let st = state.read();
+            let posts: Vec<_> = st
+                .telegram_posts
+                .iter()
+                .rev()
+                .filter(|p| !breaking_only || p.is_breaking)
+                .filter(|p| {
+                    q.is_empty()
+                        || p.text.to_lowercase().contains(&q)
+                        || p.channel.to_lowercase().contains(&q)
+                        || p.location_name.as_deref().unwrap_or("").to_lowercase().contains(&q)
+                })
+                .take(limit)
+                .cloned()
+                .collect();
+            json!({ "ok": true, "data": { "count": posts.len(), "posts": posts } })
+        }
+        "get_macro_markets" => {
+            let st = state.read();
+            json!({
+                "ok": true,
+                "data": {
+                    "quotes": st.macro_quotes,
+                    "health_alerts": st.health_alerts
+                }
+            })
+        }
+        "trace_crypto_wallet" => {
+            let addr = args.get("address").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let Some(chain) = argus_ingest::chain_intel::detect_wallet_chain(&addr) else {
+                return json!({ "ok": false, "error": "Gecersiz BTC/ETH cuzdan adresi" });
+            };
+            let st_arc = Arc::clone(state);
+            let addr_clone = addr.clone();
+            tokio::spawn(async move {
+                let ofac = argus_ingest::chain_intel::fetch_or_load_ofac_crypto_set().await;
+                if let Ok(rep) = argus_ingest::chain_intel::trace_crypto_wallet(&addr_clone, &ofac).await {
+                    let mut lock = st_arc.write();
+                    argus_ingest::chain_intel::inject_wallet_into_ontology(&mut lock.ontology, &rep);
+                    lock.ofac_crypto_count = ofac.len();
+                    lock.crypto_wallet_report = Some(rep);
+                }
+            });
+            json!({ "ok": true, "data": { "queued": true, "chain": chain, "address": addr } })
+        }
+        "verify_claim" => {
+            let claim = args.get("claim").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if claim.is_empty() {
+                return json!({ "ok": false, "error": "claim bos olamaz" });
+            }
+            let loc = args.get("location").and_then(|v| v.as_str());
+            let explicit_ll = match (
+                args.get("lat").and_then(|v| v.as_f64()),
+                args.get("lon").and_then(|v| v.as_f64()),
+            ) {
+                (Some(la), Some(lo)) => Some((la, lo)),
+                _ => None,
+            };
+            let st = state.read();
+            let rep = argus_core::tradecraft::verify_claim(&st, claim, loc, explicit_ll);
+            json!({ "ok": true, "data": rep })
+        }
         _ => json!({ "ok": false, "error": format!("Bilinmeyen arac: {}", tool) }),
     }
 }
@@ -817,7 +960,7 @@ pub async fn run_mcp_stdio_server(config: AppConfig) -> anyhow::Result<()> {
 /// `argus-osint --doctor`: Yapılandırma, font, simge paketi ve canlı uç nokta teşhis raporu.
 pub async fn run_doctor(config_path: &Path) -> anyhow::Result<()> {
     use argus_core::i18n::t;
-    println!("=== PROJECT SENTINEL v2 // --doctor {} ===", t("TESHIS RAPORU", "DIAGNOSTIC REPORT"));
+    println!("=== PROJECT SENTINEL v3 // --doctor {} ===", t("TESHIS RAPORU", "DIAGNOSTIC REPORT"));
     let cfg_exists = config_path.exists();
     let cfg = AppConfig::load_from_file(config_path).unwrap_or_else(|_| AppConfig::load_or_default());
     println!(
@@ -838,7 +981,7 @@ pub async fn run_doctor(config_path: &Path) -> anyhow::Result<()> {
     );
 
     // Font & Simge Paketi
-    let tactical_ok = crate::widgets::icon_pack::tactical_font_installed();
+    let tactical_ok = crate::icon_pack::tactical_font_installed();
     println!(
         "[FONT] ArgusTactical  : {}",
         if tactical_ok {
@@ -853,7 +996,7 @@ pub async fn run_doctor(config_path: &Path) -> anyhow::Result<()> {
             )
         }
     );
-    let custom_icons = crate::widgets::icon_pack::custom_icons_path();
+    let custom_icons = crate::icon_pack::custom_icons_path();
     println!(
         "[ICON] icons.toml     : {} ({})",
         custom_icons.display(),
@@ -903,6 +1046,16 @@ pub async fn run_doctor(config_path: &Path) -> anyhow::Result<()> {
     println!("  Shodan          : {}", key_badge(&cfg.api_keys.shodan_key));
     println!("  OpenWeather     : {}", key_badge(&cfg.api_keys.openweather_key));
     println!("  Local RTL-SDR   : {}", key_badge(&cfg.api_keys.local_adsb_url));
+    println!("  FRED Macro      : {}", key_badge(&cfg.api_keys.fred_key));
+    let llm_str = argus_ingest::llm_router::resolve_llm(&cfg)
+        .map(|r| format!("{} ({})", r.provider.name(), r.model))
+        .unwrap_or_else(|| t("YOK (Opsiyonel)", "NOT SET (Optional)").to_string());
+    println!("  LLM Router      : {}", llm_str);
+    println!(
+        "  2-Way Ops Bot   : TG={} | Discord={}",
+        key_badge(&cfg.notifications.telegram_bot_token),
+        key_badge(&cfg.notifications.discord_webhook_url)
+    );
 
     // SQLite Vault & SatNOGS Önbellek Durumu
     let vault_path = argus_vault::IntelligenceVault::default_db_path();
@@ -949,7 +1102,7 @@ pub async fn run_doctor(config_path: &Path) -> anyhow::Result<()> {
         } else {
             t("KAPALI (MCP headless calisir)", "OFFLINE (MCP runs headless)")
         },
-        t("18 MCP v2 araci", "18 MCP v2 tools")
+        t("24 MCP v3 araci", "24 MCP v3 tools")
     );
     println!("=== {} ===", t("TESHIS TAMAMLANDI", "DIAGNOSTICS COMPLETE"));
     Ok(())
@@ -972,7 +1125,19 @@ mod tests {
             .await
             .expect("list resp");
         let tools = list["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 24);
+
+        let conv_resp = handle_tool_dispatch(
+            &st,
+            &json!({ "name": "get_convergence_cards", "arguments": { "limit": 5 } }),
+        );
+        assert_eq!(conv_resp["ok"], true);
+
+        let verify_resp = handle_tool_dispatch(
+            &st,
+            &json!({ "name": "verify_claim", "arguments": { "claim": "Test strike near Incirlik", "location": "Incirlik" } }),
+        );
+        assert_eq!(verify_resp["ok"], true);
 
         let cii_resp = handle_tool_dispatch(
             &st,

@@ -1,6 +1,6 @@
 <div align="center">
 
-# Project Sentinel v2 (`argus-osint`)
+# Project Sentinel v3 (`argus-osint`)
 
 **Real-Time Multi-Discipline C4ISR OSINT, SIGINT & Tactical Situational Awareness Workstation**
 
@@ -10,17 +10,17 @@
 ![Rust](https://img.shields.io/badge/Rust-2021%20Edition-orange?logo=rust)
 ![TUI](https://img.shields.io/badge/TUI-ratatui%20v0.29-1f6feb)
 ![Vault](https://img.shields.io/badge/Vault-SQLite%20WAL%20%2B%20FTS5-0f766e)
-![MCP](https://img.shields.io/badge/MCP%20v2-18%20Tools-7c3aed)
+![MCP](https://img.shields.io/badge/MCP%20v3-24%20Tools-7c3aed)
 ![Languages](https://img.shields.io/badge/UI%20Lang-EN%20%2F%20TR-2563eb)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-*Global ADS-B • Live AIS & 6-Strait Gatekeeper • KiwiSDR HF Audio, DFT Waterfall & Multi-RX DF/TDoA • CelesTrak SGP4 & SatNOGS TX • Gotham Ontology Link Graph • NATO Admiralty (A1–F6) & ACH Workbench • SQLite FTS5 Vault • OSM Overpass Tactical POI • GLEIF LEI Corporate Ownership • SunCalc Chronolocation • 32-Country CII • 18-Tool MCP Server*
+*Global ADS-B • Live AIS & 6-Strait Gatekeeper • KiwiSDR HF Audio, DFT Waterfall & Multi-RX DF/TDoA • Multi-INT Convergence & Sweep Delta Engine • Keyless Public Telegram OSINT & Macro Market Radar • BTC/ETH Crypto Wallet & OFAC SDN • 2-Way Telegram/Discord Ops Bot • Multi-Provider LLM Router & OI Forecast • SQLite FTS5 Vault • 24-Tool MCP v3 Server*
 
 </div>
 
 ---
 
-**Project Sentinel v2 (`argus-osint`)** is a single-binary, Rust-powered (`ratatui v0.29` + `tokio` + embedded `SQLite WAL/FTS5`) **C4ISR Open-Source & Signals Intelligence workstation** built for the terminal — paired with a local bidirectional Leaflet Web Map and an embedded **18-tool MCP JSON-RPC 2.0 server** for AI agents.
+**Project Sentinel v3 (`argus-osint`)** is a single-binary, pure-Rust (`ratatui v0.29` + `tokio` + embedded `SQLite WAL/FTS5`) **C4ISR Open-Source & Signals Intelligence workstation** built for the terminal — paired with a local bidirectional Leaflet Web Map and an embedded **24-tool MCP v3 JSON-RPC 2.0 server** for AI agents.
 
 > **Zero Synthetic Data Principle:** Project Sentinel never fabricates tracks, alerts, or telemetry. Every aircraft, vessel, satellite pass, radio waterfall frame, conflict record, corporate LEI filing, and seismic event is ingested live from public zero-key feeds, WebSockets, or optional user-supplied API keys — and persists locally in a zero-dependency SQLite Vault with no Docker or external database required.
 
@@ -70,10 +70,14 @@
 
 ---
 
-## What's New in Sentinel v2 ("AEGIS / Gotham")
+## What's New in Sentinel v3 ("ORACLE / AEGIS+") & v2 ("Gotham")
 
 | Pillar | Highlights |
 | :--- | :--- |
+| **Multi-INT Convergence & Sweep Delta (`v3`)** | Cross-domain **Convergence Engine** (Spatial/Country/Entity 0–100 score + trend), **Thermal Escalation Clustering** (FIRMS FRP, night ratio, Z-score, `conflict_adjacent`/`energy_adjacent` context), **Sweep Delta** with SHA-256 semantic deduplication & `FLASH`/`PRIORITY`/`ROUTINE` tiers, and **6-stream Global Temporal Baselines** persisted in SQLite Vault. |
+| **Keyless Telegram, Macro & Crypto/RECON (`v3`)** | Unauthenticated **Public Telegram OSINT (`t.me/s/`)** balanced HTML parser + multilingual geoparser (`F6` → `[6:TG]`), **Yahoo Finance v8 + WHO/ReliefWeb + optional FRED** geopolitical macro radar (`F6` → `[7:MACRO]`), **BTC (Blockstream) + ETH (Blockscout) + US OFAC SDN Crypto** tracing (`F7`), plus **Hudson Rock Infostealer**, **MAC OUI**, and automatic **RDAP → OFAC SDN** cross-checks. |
+| **2-Way Ops Bot, Multi-LLM & OI Forecast (`v3`)** | Whitelisted **2-way Telegram Ops Bot** (`/status`, `/brief`, `/delta`, `/cii`, `/alerts`, `/query`, `/mute`, `/unmute`) + color-coded **Discord Rich Embeds**, **8-provider LLM Router** (`Gemini`, `Ollama`, `OpenAI`, `Anthropic`, `OpenRouter`, `Groq`, `DeepSeek`, `Mistral`), **Claim Verification (`V`)**, and Polymarket-calibrated **OI Multi-Actor Scenario Forecast (`O`)**. |
+| **Public CCTV, AOI GeoJSON & MCP v3 (`v3`)** | Keyless **Public Traffic CCTV** catalog (TfL JamCam + ITS), one-click **Save-an-Area RFC 7946 GeoJSON** export of all live targets inside drawn polygons, and **24-tool MCP Server v3** (`get_convergence_cards`, `get_sweep_delta`, `query_telegram_osint`, `get_macro_markets`, `trace_crypto_wallet`, `verify_claim`). |
 | **Gotham Shell v2 & Bilingual UI** | Replaced cramped top tabs with a **Collapsible Left Icon+Label Navigation Rail** (`Ctrl+N`, 17-col / 5-col / hidden), a clean **2-row Gotham HUD**, **3 Dashboard layouts** (`Alt+L`), **6 real-time Sensor Optics** (`Graphite`, `NVG`, `FLIR Ironbow`, `CRT Amber`, `Noir`, `Omarchy Live` via `T` / `Alt+1-6`), and full **English / Turkish** switching (`--lang en`, `ARGUS_LANG=en`, `[ui] language = "en"`, or live `Alt+G` / `[EN]` HUD pill). |
 | **Embedded SQLite Vault (`argus-vault`)** | Zero-server `SQLite WAL + FTS5` intelligence database (`~/.local/share/argus-osint/sentinel_vault.db`) with dedicated non-blocking batch writer (`argus-vault-writer`), 7-day rolling track history, instant FTS5 full-text search modal (`Ctrl+G`), and persistent cases/ontology across sessions. |
 | **NATO / CIA / ICD 203 Workbench** | Dedicated **Analysis & Case Workbench** (`Ctrl+W`): automatic **NATO STANAG 2511 Admiralty grading (`A1–F6`)**, interactive **ACH (Analysis of Competing Hypotheses)** inconsistency matrix, **ICD 203 WEP** probability scoring, and Markdown + STIX 2.1 case export. |

@@ -985,6 +985,7 @@ mod tests {
             callsign: "FORTE12".to_string(),
             domain: Domain::Air,
             geo: GeoPoint::new(37.10, 35.50, Some(16500.0)), // ~54,000 ft
+            alt_geom: None,
             speed_kts: Some(340.0),
             heading_deg: Some(90.0),
             vertical_rate_fpm: None,

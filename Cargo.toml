@@ -3,7 +3,9 @@ members = [
     "crates/argus-core",
     "crates/argus-vault",
     "crates/argus-ingest",
+    "crates/argus-runtime",
     "crates/argus-tui",
+    "crates/argus-gui",
 ]
 resolver = "2"
 
@@ -11,6 +13,7 @@ resolver = "2"
 argus-core = { path = "crates/argus-core" }
 argus-vault = { path = "crates/argus-vault" }
 argus-ingest = { path = "crates/argus-ingest" }
+argus-runtime = { path = "crates/argus-runtime" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 tokio = { version = "1.38", features = ["full"] }
@@ -34,3 +37,8 @@ toml = "0.8"
 rodio = { version = "0.19", default-features = false, features = ["symphonia-all"] }
 clap = { version = "4.5", features = ["derive"] }
 flate2 = "1.1"
+sha2 = "0.10"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "clipboard", "links", "accesskit"] }
+egui_extras = { version = "0.38.0", default-features = false }
+egui_tiles = "0.19.0"
+egui_plot = "0.39.0"

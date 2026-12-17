@@ -1,3 +1,4 @@
+use argus_runtime::ArgusController;
 use super::App;
 use crate::audio::SoundEffect;
 use crate::widgets::command_palette::build_palette_entries;
@@ -14,7 +15,7 @@ impl App {
 
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                let mut st = self.state.write();
+                let mut st = self.ctrl.state.write();
                 let target = st.hit_tester.hit_test(col, row);
 
                 if let Some(t) = target {
@@ -34,15 +35,15 @@ impl App {
                             if view == ActiveView::AirTracks {
                                 st.sync_air_selection();
                             } else if view == ActiveView::SeaTracks {
-                                Self::sync_sea_selection(&mut st);
+                                ArgusController::sync_sea_selection(&mut st);
                             } else if view == ActiveView::Notepad {
                                 st.refresh_notepad_files();
                             }
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::TrayAudio => {
                             st.audio_muted = !st.audio_muted;
-                            self.audio.set_muted(st.audio_muted);
+                            self.ctrl.audio.set_muted(st.audio_muted);
                         }
                         HitTarget::TrayClock => {
                             let now_str = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -57,7 +58,7 @@ impl App {
                                 format!("Koordinatlar     : {:.4}° N, {:.4}° E", lat, lon),
                                 format!("Aktif Calisma    : {}", active_title),
                             ]);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::DialogClose => {
                             st.ai_prompt_input_active = false;
@@ -68,74 +69,74 @@ impl App {
                             if let Some(path) = st.save_dialog_to_markdown() {
                                 st.dialog_content.push(format!("[*] DOSYAYA KAYDEDILDI: {}", path));
                             }
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::DialogExportHtml => {
                             if let Some(path) = st.export_html_briefing_deck() {
                                 st.dialog_content.push(format!("[*] HTML BRIFING KAYDEDILDI: {}", path));
                             }
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::DialogExportNote => {
-                            Self::append_dialog_to_notepad(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::append_dialog_to_notepad(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::AiMode(mid) => {
                             if mid == 3 {
                                 st.ai_mode = 3;
                                 st.ai_followup_input_active = false;
                                 st.ai_prompt_input_active = true;
-                                self.audio.play(SoundEffect::Click);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             } else {
                                 st.ai_mode = mid;
                                 st.ai_prompt_input_active = false;
                                 st.ai_followup_input_active = false;
-                                Self::spawn_ai_sitrep(&self.state, &mut st, true);
-                                self.audio.play(SoundEffect::Blip);
+                                ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, true);
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         HitTarget::AiRefresh => {
-                            Self::spawn_ai_sitrep(&self.state, &mut st, true);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, true);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::AiFollowUpToggle => {
                             st.ai_prompt_input_active = false;
                             st.ai_followup_input_active = !st.ai_followup_input_active;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::NotepadFile(idx) => {
                             st.select_notepad_file(idx);
                             st.notepad.focus_sidebar = true;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::NotepadAction(act) => {
-                            Self::run_notepad_action(&mut st, act);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::run_notepad_action(&mut st, act);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::AirFilter(idx) => {
-                            Self::apply_air_filter(&mut st, idx);
+                            ArgusController::apply_air_filter(&mut st, idx);
                             st.sync_air_selection();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SeaFilter(idx) => {
                             st.sea_filter = idx.min(3);
                             st.sea_scroll = 0;
-                            Self::sync_sea_selection(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::sync_sea_selection(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::OsintCategory(cat) => {
-                            Self::apply_osint_category(&mut st, cat);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::apply_osint_category(&mut st, cat);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::OsintEviCountry(evi_idx) => {
                             if let Some(m) = st.escalation_metrics.get(evi_idx).cloned() {
                                 st.search_query = m.country_name.clone();
-                                Self::apply_osint_category(&mut st, 5);
+                                ArgusController::apply_osint_category(&mut st, 5);
                                 st.live_status = format!(
                                     "EVI FILTRE: {} (Skor:{} │ {:+}% │ {} olay)",
                                     m.country_name, m.evi_score, m.delta_pct, m.event_count
                                 );
-                                self.audio.play(SoundEffect::Blip);
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         HitTarget::CalcKey(ch) => {
@@ -157,27 +158,27 @@ impl App {
                             } else {
                                 st.calc_input_char(ch);
                             }
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::GeointLayer(idx) => {
                             if idx < 21 {
                                 st.geoint_layers ^= 1u32 << idx;
                                 let _ = st.save_session();
                             }
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SigintPreset(idx) => {
                             if let Some((freq, mode)) = st.radio_presets.get(idx).map(|p| (p.frequency_khz, p.mode.clone())) {
                                 st.current_frequency_khz = freq;
                                 st.sdr_mode = mode;
-                                Self::sync_radio_state(&self.audio, &st);
-                                self.audio.play(SoundEffect::Click);
+                                ArgusController::sync_radio_state(&self.ctrl.audio, &st);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             }
                         }
                         HitTarget::ToggleSdrFreqInput => {
                             st.sdr_freq_input_active = !st.sdr_freq_input_active;
                             st.sdr_freq_input.clear();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::CycleSdrMode => {
                             st.sdr_mode = match st.sdr_mode.as_str() {
@@ -187,45 +188,45 @@ impl App {
                                 _ => "USB",
                             }
                             .to_string();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleSdrRecord => {
-                            Self::toggle_sdr_record(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::toggle_sdr_record(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::ToggleSdrScanner => {
-                            Self::toggle_sdr_scanner(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::toggle_sdr_scanner(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleSdrVox => {
-                            Self::toggle_sdr_vox(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::toggle_sdr_vox(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleSdrCw => {
-                            Self::toggle_sdr_cw(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::toggle_sdr_cw(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::MapSdrNode(idx) => {
                             if let Some(node) = st.sdr_nodes.get(idx).cloned() {
                                 st.active_sdr_idx = idx;
-                                if let Some(pos) = Self::filtered_sdr_indices(&st)
+                                if let Some(pos) = ArgusController::filtered_sdr_indices(&st)
                                     .iter()
                                     .position(|&i| i == idx)
                                 {
                                     st.sdr_scroll = pos;
                                 }
                                 st.is_radio_playing = true;
-                                Self::sync_radio_state(&self.audio, &st);
+                                ArgusController::sync_radio_state(&self.ctrl.audio, &st);
                                 st.live_status = format!(
                                     "HARITA SDR SECILDI: {} ({} | SNR {}dB)",
                                     node.host_port, node.location, node.snr
                                 );
-                                self.audio.play(SoundEffect::Blip);
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         HitTarget::MasintTab(tid) => {
-                            Self::apply_masint_tab(&mut st, tid);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::apply_masint_tab(&mut st, tid);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ShodanPreset(idx) => {
                             st.shodan_input_ip = match idx {
@@ -234,7 +235,7 @@ impl App {
                                 _ => "9.9.9.9",
                             }
                             .to_string();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleRadioAudio => {
                             if st.active_view == ActiveView::Sigint && st.sigint_sub_tab == 1 {
@@ -242,42 +243,42 @@ impl App {
                             } else {
                                 if !st.is_radio_playing && st.world_radio_playing {
                                     st.world_radio_playing = false;
-                                    self.audio.play_world_radio(None);
+                                    self.ctrl.audio.play_world_radio(None);
                                 }
                                 st.is_radio_playing = !st.is_radio_playing;
-                                Self::sync_radio_state(&self.audio, &st);
+                                ArgusController::sync_radio_state(&self.ctrl.audio, &st);
                             }
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::MapStyleToggle => {
                             st.map_style = st.map_style.next();
                             st.force_terminal_clear = true;
                             st.live_status = format!("HARITA MODU: {}", st.map_style.label());
                             let _ = st.save_session();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleMapAircraftShapes => {
-                            Self::toggle_map_aircraft_shapes(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::toggle_map_aircraft_shapes(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::DefconBadge => {
-                            Self::open_defcon_dialog(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::open_defcon_dialog(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::TriggerAiAnalysis => {
-                            Self::spawn_ai_sitrep(&self.state, &mut st, false);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::spawn_ai_sitrep(&self.ctrl.state, &mut st, false);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::MapTarget(tile_idx, row_idx) => {
                             st.hit_tester.on_drag_start(col, row);
                             if st.active_view == ActiveView::Dashboard {
                                 st.active_tile = 0;
                             }
-                            Self::select_item_for_inspector(&mut st, tile_idx, row_idx);
-                            if is_double_click && Self::open_item_dossier(&mut st, tile_idx, row_idx) {
-                                self.audio.play(SoundEffect::Blip);
+                            ArgusController::select_item_for_inspector(&mut st, tile_idx, row_idx);
+                            if is_double_click && ArgusController::open_item_dossier(&mut st, tile_idx, row_idx) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             } else {
-                                self.audio.play(SoundEffect::Click);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             }
                         }
                         HitTarget::MapCanvas => {
@@ -301,7 +302,7 @@ impl App {
                                             lon
                                         );
                                     }
-                                    self.audio.play(SoundEffect::Blip);
+                                    self.ctrl.audio.play(SoundEffect::Blip);
                                 }
                             } else {
                                 st.hit_tester.on_drag_start(col, row);
@@ -313,7 +314,7 @@ impl App {
                         HitTarget::SelectSdrNode(idx) => {
                             if idx < st.sdr_nodes.len() {
                                 st.sigint_focus = 0;
-                                if let Some(pos) = Self::filtered_sdr_indices(&st)
+                                if let Some(pos) = ArgusController::filtered_sdr_indices(&st)
                                     .iter()
                                     .position(|&i| i == idx)
                                 {
@@ -322,9 +323,9 @@ impl App {
                                 st.active_sdr_idx = idx;
                                 if is_double_click && !st.is_radio_playing {
                                     st.is_radio_playing = true;
-                                    Self::sync_radio_state(&self.audio, &st);
+                                    ArgusController::sync_radio_state(&self.ctrl.audio, &st);
                                 }
-                                self.audio.play(SoundEffect::Click);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             }
                         }
                         HitTarget::SdrNodeList => {
@@ -337,31 +338,31 @@ impl App {
                             } else {
                                 "ALICI KILITLI: Secili alicida uzun sureli baglanti denenecek".to_string()
                             };
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::InspectorAction(act_id) => {
                             match act_id {
-                                0 => Self::focus_selected_on_map(&mut st),
-                                1 => Self::toggle_selected_follow(&mut st),
-                                2 => Self::toggle_selected_watchlist(&mut st),
+                                0 => ArgusController::focus_selected_on_map(&mut st),
+                                1 => ArgusController::toggle_selected_follow(&mut st),
+                                2 => ArgusController::toggle_selected_watchlist(&mut st),
                                 3 => {
                                     let _ = st.export_intelligence_report();
                                 }
                                 _ => {}
                             }
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::RegionPreset(p_idx) => {
-                            Self::apply_region_preset(&mut st, p_idx);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::apply_region_preset(&mut st, p_idx);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::OpenWebMap => {
-                            Self::launch_web_map(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::launch_web_map(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::ExportReport => {
                             let _ = st.export_intelligence_report();
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::SortColumn(tile_idx, col) => {
                             if tile_idx == 20 {
@@ -381,45 +382,45 @@ impl App {
                                     st.sea_sort_asc = false;
                                 }
                                 st.sea_scroll = 0;
-                                Self::sync_sea_selection(&mut st);
+                                ArgusController::sync_sea_selection(&mut st);
                             }
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SearchToggle => {
                             st.is_search_active = !st.is_search_active;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SearchClear => {
                             st.search_query.clear();
                             st.is_search_active = false;
-                            Self::sync_active_view_after_search(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::sync_active_view_after_search(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::HelpButton => {
-                            Self::open_help_dialog(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::open_help_dialog(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::FeedHealthModal => {
-                            Self::open_feed_health_dialog(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::open_feed_health_dialog(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::CommandPaletteOpen => {
                             st.command_palette.is_open = !st.command_palette.is_open;
                             st.command_palette.query.clear();
                             st.command_palette.selected_idx = 0;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::CommandPaletteItem(idx) => {
                             let entries = build_palette_entries(&st);
                             if let Some(entry) = entries.into_iter().nth(idx) {
                                 self.execute_palette_command(&mut st, entry.command);
-                                self.audio.play(SoundEffect::Blip);
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         HitTarget::GeoGoToInput => {
                             st.geoint_goto_active = true;
                             st.geoint_goto_input.clear();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::TableRow(tile_idx, row_idx) => {
                             if st.active_view == ActiveView::Dashboard {
@@ -431,37 +432,37 @@ impl App {
                                     _ => st.active_tile,
                                 };
                             }
-                            Self::select_item_for_inspector(&mut st, tile_idx, row_idx);
-                            if is_double_click && Self::open_item_dossier(&mut st, tile_idx, row_idx) {
-                                self.audio.play(SoundEffect::Blip);
+                            ArgusController::select_item_for_inspector(&mut st, tile_idx, row_idx);
+                            if is_double_click && ArgusController::open_item_dossier(&mut st, tile_idx, row_idx) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             } else {
-                                self.audio.play(SoundEffect::Click);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             }
                         }
                         HitTarget::AlertItem(alert_idx) => {
                             if st.active_view == ActiveView::Dashboard {
                                 st.active_tile = 6;
                             }
-                            let (alerts_rev, _) = Self::filtered_alerts_and_fusions(&st);
+                            let (alerts_rev, _) = ArgusController::filtered_alerts_and_fusions(&st);
                             if let Some(pos) = alerts_rev.iter().position(|&i| i == alert_idx) {
                                 st.alert_scroll = pos;
                             }
-                            if let Some(sfx) = Self::handle_alert_click(&mut st, alert_idx, is_double_click) {
-                                self.audio.play(sfx);
+                            if let Some(sfx) = ArgusController::handle_alert_click(&mut st, alert_idx, is_double_click) {
+                                self.ctrl.audio.play(sfx);
                             }
                         }
                         HitTarget::FusionAlert(fc_idx) => {
                             if st.active_view == ActiveView::Dashboard {
                                 st.active_tile = 6;
                             }
-                            let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                            let (alerts_rev, fusions) = ArgusController::filtered_alerts_and_fusions(&st);
                             if let Some(fpos) = fusions.iter().position(|&i| i == fc_idx) {
                                 st.alert_scroll = alerts_rev.len().saturating_add(fpos);
                             }
-                            if Self::focus_fusion_cluster(&mut st, fc_idx, is_double_click) {
-                                self.audio.play(SoundEffect::Blip);
+                            if ArgusController::focus_fusion_cluster(&mut st, fc_idx, is_double_click) {
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             } else {
-                                self.audio.play(SoundEffect::Click);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             }
                         }
                         HitTarget::StraitGate(idx) => {
@@ -474,7 +475,7 @@ impl App {
                                     "BOGAZ ODAK: {} ({}:{} {}:{})",
                                     g.name, g.fwd_label, g.fwd_count, g.rev_label, g.rev_count
                                 );
-                                self.audio.play(SoundEffect::Click);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             }
                         }
                         HitTarget::FlashAlertFocus => {
@@ -510,14 +511,14 @@ impl App {
                                     }
                                 }
                                 st.set_view(ActiveView::Dashboard);
-                                self.audio.play(SoundEffect::Blip);
+                                self.ctrl.audio.play(SoundEffect::Blip);
                             }
                         }
                         HitTarget::FlashAlertAck => {
                             if let Some(f) = &mut st.active_flash_alert {
                                 f.acked = true;
                             }
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::DvrStep(step) => {
                             st.dvr.step_offset(step);
@@ -526,7 +527,7 @@ impl App {
                             } else {
                                 format!("DVR REPLAY: -{} dakika", st.dvr.replay_offset_mins)
                             };
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::DvrPlayToggle => {
                             st.dvr.toggle_play();
@@ -535,12 +536,12 @@ impl App {
                             } else {
                                 "DVR DURAKLATILDI".to_string()
                             };
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::DvrSpeedCycle => {
                             st.dvr.cycle_speed();
                             st.live_status = format!("DVR OYNATMA HIZI: {}x", st.dvr.play_speed);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::DvrCycleArchive => {
                             if let Some(arch) = st.dvr.cycle_archive_in(std::path::Path::new("recordings")) {
@@ -548,7 +549,7 @@ impl App {
                             } else {
                                 st.live_status = "DVR: CANLI AKIS MODUNA DONULDU".to_string();
                             }
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::DvrTrackHistoryToggle => {
                             st.dvr.show_track_history = !st.dvr.show_track_history;
@@ -557,10 +558,10 @@ impl App {
                             } else {
                                 "DVR GUNLUK HEDEF ROTA IZI KAPALI".to_string()
                             };
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::RulerSetPinA => {
-                            let pin_a = Self::resolve_ruler_pin(&mut st);
+                            let pin_a = ArgusController::resolve_ruler_pin(&mut st);
                             let lbl_a = pin_a.2.clone();
                             if let Some(ruler) = &mut st.tactical_ruler {
                                 ruler.pin_a = pin_a;
@@ -572,10 +573,10 @@ impl App {
                                 });
                             }
                             st.live_status = format!("CETVEL PIN-A: {}", lbl_a);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::RulerSetPinB => {
-                            let pin_b = Self::resolve_ruler_pin(&mut st);
+                            let pin_b = ArgusController::resolve_ruler_pin(&mut st);
                             let lbl_b = pin_b.2.clone();
                             let st_lat = st.station_lat;
                             let st_lon = st.station_lon;
@@ -589,7 +590,7 @@ impl App {
                                 });
                             }
                             st.live_status = format!("CETVEL PIN-B: {}", lbl_b);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::RulerCycleRing => {
                             let st_lat = st.station_lat;
@@ -612,32 +613,32 @@ impl App {
                                 Some(r) => format!("TEHDIT HALKASI: {:.0} km ({})", r, pin_lbl),
                                 None => "TEHDIT HALKASI KAPALI".to_string(),
                             };
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::RulerClear => {
                             st.tactical_ruler = None;
                             st.live_status = "TAKTIK CETVEL TEMIZLENDI".to_string();
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::CycleSensorOptics => {
-                            Self::cycle_sensor_optics(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::cycle_sensor_optics(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::CycleNearbyRadius => {
-                            Self::cycle_nearby_radius(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::cycle_nearby_radius(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SelectNearbyContact(idx) => {
-                            Self::select_nearby_contact(&mut st, idx);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::select_nearby_contact(&mut st, idx);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::ToggleCockpit => {
-                            Self::toggle_cockpit(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::toggle_cockpit(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::ToggleDrawMode => {
-                            Self::toggle_draw_mode(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::toggle_draw_mode(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SelectDrawTool(tool_id) => {
                             st.whiteboard.tool = match tool_id {
@@ -647,159 +648,159 @@ impl App {
                             };
                             st.whiteboard.draft_points.clear();
                             st.live_status = format!("CIZIM ARACI: {}", st.whiteboard.tool.label());
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::FinishDraw => {
-                            Self::finish_whiteboard_draw(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::finish_whiteboard_draw(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::ExportGeoJson => {
-                            Self::export_whiteboard_geojson(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::export_whiteboard_geojson(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::AnalystBarOpen => {
                             st.analyst_bar_active = !st.analyst_bar_active;
                             if st.analyst_bar_active {
                                 st.analyst_input.clear();
                             }
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SigintSubTab(tab) => {
                             st.sigint_sub_tab = tab.min(2);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SelectWorldRadio(idx) => {
                             let autoplay = is_double_click || st.world_radio_playing || st.active_view != ActiveView::Sigint;
                             self.select_world_radio(&mut st, idx, autoplay);
-                            self.audio.play(if autoplay { SoundEffect::Blip } else { SoundEffect::Click });
+                            self.ctrl.audio.play(if autoplay { SoundEffect::Blip } else { SoundEffect::Click });
                         }
                         HitTarget::WorldRadioStep(delta) => {
                             self.step_world_radio(&mut st, delta);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::CycleDashboardLayout => {
-                            Self::cycle_dashboard_layout(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::cycle_dashboard_layout(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::DashboardDockTab(tab) => {
                             st.dashboard_dock_tab = tab.min(4);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleGraphView => {
-                            Self::toggle_graph_view(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::toggle_graph_view(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::GraphEdgeRow(idx) => {
                             st.graph_selected_edge = idx;
-                            Self::graph_pivot_edge(&mut st, idx);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::graph_pivot_edge(&mut st, idx);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::GraphHopToggle => {
                             st.graph_max_hops = if st.graph_max_hops == 1 { 2 } else { 1 };
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::GraphExportStix => {
-                            Self::export_ontology_stix(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::export_ontology_stix(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::OsintCiiCountry(idx) => {
-                            Self::focus_cii_country(&mut st, idx);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::focus_cii_country(&mut st, idx);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::CyberPivotTrigger => {
                             self.spawn_cyber_pivot(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::CaseAddSelected => {
                             self.add_selected_to_case(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::CaseExport => {
-                            Self::export_case_bundle(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::export_case_bundle(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::ToggleNavRail => {
-                            Self::toggle_nav_rail(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::toggle_nav_rail(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::VaultSearchOpen => {
                             self.open_vault_search(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::VaultHitRow(idx) => {
                             st.vault_search_selected = idx;
-                            Self::select_vault_hit(&mut st, idx);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::select_vault_hit(&mut st, idx);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::WorkbenchCaseRow(idx) => {
                             if idx < st.ach_cases.len() {
                                 st.active_ach_case_idx = idx;
                                 st.ach_cursor_row = 0;
                                 st.ach_cursor_col = 0;
-                                self.audio.play(SoundEffect::Click);
+                                self.ctrl.audio.play(SoundEffect::Click);
                             }
                         }
                         HitTarget::WorkbenchAchCell(r, c) => {
                             self.workbench_toggle_ach_cell(&mut st, r, c);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::WorkbenchNewCase => {
                             self.workbench_new_case(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::WorkbenchExportIcd203 => {
                             self.workbench_export_icd203(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::WorkbenchCycleAdmiraltySource => {
                             self.workbench_cycle_admiralty(&mut st, true);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::WorkbenchCycleAdmiraltyInfo => {
                             self.workbench_cycle_admiralty(&mut st, false);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SystemOpsFeedRow(idx) => {
                             st.system_ops_scroll = idx;
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SystemOpsTogglePause => {
-                            Self::system_ops_toggle_pause(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::system_ops_toggle_pause(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::SystemOpsRefreshFeed => {
-                            Self::system_ops_refresh_selected(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::system_ops_refresh_selected(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::SystemOpsRefreshAll => {
-                            Self::system_ops_refresh_all(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            ArgusController::system_ops_refresh_all(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::OverpassScanTrigger => {
                             self.spawn_overpass_scan(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::GleifLookupTrigger => {
                             self.spawn_gleif_lookup(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::KiwiDfScanTrigger => {
                             self.spawn_kiwi_df_scan(&mut st);
-                            self.audio.play(SoundEffect::Blip);
+                            self.ctrl.audio.play(SoundEffect::Blip);
                         }
                         HitTarget::CalcSubTab(tab) => {
                             st.suncalc.tab_mode = tab.min(1);
-                            self.audio.play(SoundEffect::Click);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                         HitTarget::ToggleLanguage => {
-                            Self::toggle_language(&mut st);
-                            self.audio.play(SoundEffect::Click);
+                            ArgusController::toggle_language(&mut st);
+                            self.ctrl.audio.play(SoundEffect::Click);
                         }
                     }
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
-                let mut st = self.state.write();
+                let mut st = self.ctrl.state.write();
                 let (dx, dy) = st.hit_tester.on_drag_update(col, row);
                 // Haritada fareyle sürükleyince (Pan)
                 if (dx != 0 || dy != 0)
@@ -818,11 +819,11 @@ impl App {
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                let mut st = self.state.write();
+                let mut st = self.ctrl.state.write();
                 st.hit_tester.on_drag_end();
             }
             MouseEventKind::ScrollUp => {
-                let mut st = self.state.write();
+                let mut st = self.ctrl.state.write();
                 if st.is_dialog_open {
                     st.dialog_scroll = st.dialog_scroll.saturating_sub(2);
                 } else if st.active_view == ActiveView::AirTracks {
@@ -871,33 +872,33 @@ impl App {
                 }
             }
             MouseEventKind::ScrollDown => {
-                let mut st = self.state.write();
+                let mut st = self.ctrl.state.write();
                 if st.is_dialog_open {
                     let max = st.dialog_content.len().saturating_sub(1).min(u16::MAX as usize) as u16;
                     st.dialog_scroll = st.dialog_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::AirTracks {
-                    let max = Self::visible_air_count(&mut st).saturating_sub(1);
+                    let max = ArgusController::visible_air_count(&mut st).saturating_sub(1);
                     st.air_scroll = st.air_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::SeaTracks {
-                    let max = Self::visible_sea_indices(&mut st).len().saturating_sub(1);
+                    let max = ArgusController::visible_sea_indices(&mut st).len().saturating_sub(1);
                     st.sea_scroll = st.sea_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Masint {
                     if st.masint_tab == 4 {
-                        let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                        let (alerts_rev, fusions) = ArgusController::filtered_alerts_and_fusions(&st);
                         let max = (alerts_rev.len() + fusions.len()).saturating_sub(1);
                         st.alert_scroll = st.alert_scroll.saturating_add(2).min(max);
                     } else if st.masint_tab == 2 {
-                        let max = Self::filtered_masint_tab_indices(&st, 2).len().saturating_sub(1);
+                        let max = ArgusController::filtered_masint_tab_indices(&st, 2).len().saturating_sub(1);
                         st.radiation_scroll = st.radiation_scroll.saturating_add(2).min(max);
                     } else {
-                        let max = Self::filtered_masint_tab_indices(&st, st.masint_tab)
+                        let max = ArgusController::filtered_masint_tab_indices(&st, st.masint_tab)
                             .len()
                             .saturating_sub(1);
                         st.geo_scroll = st.geo_scroll.saturating_add(2).min(max);
                     }
                 } else if st.active_view == ActiveView::Sigint {
                     if matches!(st.hit_tester.hit_test(col, row), Some(HitTarget::SdrNodeList) | Some(HitTarget::SelectSdrNode(_))) {
-                        let max = Self::filtered_sdr_indices(&st).len().saturating_sub(1);
+                        let max = ArgusController::filtered_sdr_indices(&st).len().saturating_sub(1);
                         st.sdr_scroll = st.sdr_scroll.saturating_add(2).min(max);
                     } else {
                         let max = st.eam_messages.len().saturating_sub(1);
@@ -905,17 +906,17 @@ impl App {
                     }
                 } else if st.active_view == ActiveView::Osint {
                     let max = if st.news_filter == 5 {
-                        Self::filtered_acled_indices(&st).len()
+                        ArgusController::filtered_acled_indices(&st).len()
                     } else {
-                        Self::filtered_news_indices(&st).len()
+                        ArgusController::filtered_news_indices(&st).len()
                     }
                     .saturating_sub(1);
                     st.news_scroll = st.news_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Satint {
-                    let max = Self::filtered_sat_indices(&st).len().saturating_sub(1);
+                    let max = ArgusController::filtered_sat_indices(&st).len().saturating_sub(1);
                     st.sat_scroll = st.sat_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Cyberint {
-                    let max = Self::filtered_cyber_indices(&st).len().saturating_sub(1);
+                    let max = ArgusController::filtered_cyber_indices(&st).len().saturating_sub(1);
                     st.cyber_scroll = st.cyber_scroll.saturating_add(2).min(max);
                 } else if st.active_view == ActiveView::Notepad {
                     let max = st.notepad.content.lines().count().saturating_sub(1).min(u16::MAX as usize) as u16;
@@ -938,15 +939,15 @@ impl App {
                 } else if st.active_view == ActiveView::Dashboard {
                     match st.active_tile {
                         1 => {
-                            let max = Self::filtered_news_indices(&st).len().saturating_sub(1);
+                            let max = ArgusController::filtered_news_indices(&st).len().saturating_sub(1);
                             st.news_scroll = st.news_scroll.saturating_add(2).min(max);
                         }
                         2 => {
-                            let max = Self::filtered_prox_indices(&mut st).len().saturating_sub(1);
+                            let max = ArgusController::filtered_prox_indices(&mut st).len().saturating_sub(1);
                             st.target_scroll = st.target_scroll.saturating_add(2).min(max);
                         }
                         3 => {
-                            let max = Self::filtered_sat_indices(&st).len().saturating_sub(1);
+                            let max = ArgusController::filtered_sat_indices(&st).len().saturating_sub(1);
                             st.sat_scroll = st.sat_scroll.saturating_add(2).min(max);
                         }
                         4 => {
@@ -954,7 +955,7 @@ impl App {
                             st.eam_scroll = st.eam_scroll.saturating_add(2).min(max);
                         }
                         6 => {
-                            let (alerts_rev, fusions) = Self::filtered_alerts_and_fusions(&st);
+                            let (alerts_rev, fusions) = ArgusController::filtered_alerts_and_fusions(&st);
                             let max = (alerts_rev.len() + fusions.len()).saturating_sub(1);
                             st.alert_scroll = st.alert_scroll.saturating_add(2).min(max);
                         }

@@ -56,6 +56,15 @@ pub struct VaultSearchHit {
     pub lon: Option<f64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultConvergenceRow {
+    pub ts_utc: i64,
+    pub card_id: String,
+    pub score: u8,
+    pub trend: String,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VaultStats {
     pub db_path: String,
@@ -74,6 +83,26 @@ enum WriteOp {
         payload_json: String,
     },
     SaveOntology(String),
+    SaveSweepSnapshot {
+        ts_utc: i64,
+        velocity: String,
+        tier: String,
+        payload_json: String,
+    },
+    UpsertTemporalBaseline {
+        stream_key: String,
+        samples: u32,
+        mean: f64,
+        m2: f64,
+    },
+    SaveConvergenceCard {
+        ts_utc: i64,
+        card_id: String,
+        score: u8,
+        trend: String,
+        title: String,
+        payload_json: String,
+    },
     PruneOlderThan(i64),
     Flush(mpsc::SyncSender<()>),
     Shutdown,
@@ -195,6 +224,113 @@ impl IntelligenceVault {
         let _ = self.tx.send(WriteOp::SaveOntology(payload_json));
     }
 
+    pub fn save_sweep_snapshot(
+        &self,
+        ts_utc: i64,
+        velocity: String,
+        tier: String,
+        payload_json: String,
+    ) {
+        let _ = self.tx.send(WriteOp::SaveSweepSnapshot {
+            ts_utc,
+            velocity,
+            tier,
+            payload_json,
+        });
+    }
+
+    pub fn upsert_temporal_baseline(&self, stream_key: String, samples: u32, mean: f64, m2: f64) {
+        let _ = self.tx.send(WriteOp::UpsertTemporalBaseline {
+            stream_key,
+            samples,
+            mean,
+            m2,
+        });
+    }
+
+    pub fn save_convergence_card(
+        &self,
+        ts_utc: i64,
+        card_id: String,
+        score: u8,
+        trend: String,
+        title: String,
+        payload_json: String,
+    ) {
+        let _ = self.tx.send(WriteOp::SaveConvergenceCard {
+            ts_utc,
+            card_id,
+            score,
+            trend,
+            title,
+            payload_json,
+        });
+    }
+
+    pub fn load_recent_sweep_snapshots(&self, limit: usize) -> Result<Vec<(i64, String, String, String)>> {
+        let conn = Connection::open(self.db_path.as_path())?;
+        let mut stmt = conn.prepare(
+            "SELECT ts_utc, velocity, tier, payload_json
+             FROM sweep_snapshots
+             ORDER BY ts_utc DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![limit.clamp(1, 100) as i64], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
+    }
+
+    pub fn load_temporal_baselines(&self) -> Result<Vec<(String, u32, f64, f64)>> {
+        let conn = Connection::open(self.db_path.as_path())?;
+        let mut stmt = conn.prepare(
+            "SELECT stream_key, samples, mean, m2 FROM temporal_baselines",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.max(0) as u32,
+                    row.get::<_, f64>(2)?,
+                    row.get::<_, f64>(3)?,
+                ))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
+    }
+
+    pub fn load_recent_convergence(&self, limit: usize) -> Result<Vec<VaultConvergenceRow>> {
+        let conn = Connection::open(self.db_path.as_path())?;
+        let mut stmt = conn.prepare(
+            "SELECT ts_utc, card_id, score, trend, title
+             FROM convergence_history
+             ORDER BY ts_utc DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![limit.clamp(1, 100) as i64], |row| {
+                Ok(VaultConvergenceRow {
+                    ts_utc: row.get::<_, i64>(0)?,
+                    card_id: row.get::<_, String>(1)?,
+                    score: row.get::<_, i64>(2)?.clamp(0, 100) as u8,
+                    trend: row.get::<_, String>(3)?,
+                    title: row.get::<_, String>(4)?,
+                })
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(rows)
+    }
+
     pub fn prune_tracks_older_than_days(&self, days: i64) {
         let cutoff = Utc::now().timestamp() - (days.max(1) * 86400);
         let _ = self.tx.send(WriteOp::PruneOlderThan(cutoff));
@@ -269,6 +405,45 @@ impl IntelligenceVault {
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![pat, lim], |row| {
+            Ok(VaultTrackSample {
+                ts_utc: row.get(0)?,
+                domain: row.get(1)?,
+                target_id: row.get(2)?,
+                callsign: row.get(3)?,
+                lat: row.get(4)?,
+                lon: row.get(5)?,
+                alt_m: row.get(6)?,
+                speed_kts: row.get(7)?,
+                heading_deg: row.get(8)?,
+                is_military: row.get::<_, i64>(9)? != 0,
+            })
+        })?;
+        Ok(rows.flatten().collect())
+    }
+
+    /// Belirli bir alan (`AIR` / `SEA`) için `target_id` bazında en son kaydedilmiş izleri döndürür.
+    pub fn load_latest_tracks_by_domain(
+        &self,
+        domain: &str,
+        limit: usize,
+    ) -> Result<Vec<VaultTrackSample>> {
+        let conn = self.open_reader()?;
+        let lim = limit.clamp(1, 500) as i64;
+        let dom = domain.trim().to_uppercase();
+        let mut stmt = conn.prepare(
+            "SELECT t.ts_utc, t.domain, t.target_id, t.callsign, t.lat, t.lon,
+                    t.alt_m, t.speed_kts, t.heading_deg, t.is_military
+             FROM track_history t
+             INNER JOIN (
+                 SELECT target_id, MAX(id) AS max_id
+                 FROM track_history
+                 WHERE domain = ?1
+                 GROUP BY target_id
+             ) latest ON t.id = latest.max_id
+             ORDER BY t.ts_utc DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![dom, lim], |row| {
             Ok(VaultTrackSample {
                 ts_utc: row.get(0)?,
                 domain: row.get(1)?,
@@ -436,6 +611,49 @@ fn flush_ops(conn: &mut Connection, pending: &mut Vec<WriteOp>) {
                     params![Utc::now().timestamp(), payload_json],
                 );
             }
+            WriteOp::SaveSweepSnapshot {
+                ts_utc,
+                velocity,
+                tier,
+                payload_json,
+            } => {
+                let _ = tx.execute(
+                    "INSERT INTO sweep_snapshots (ts_utc, velocity, tier, payload_json)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![ts_utc, velocity, tier, payload_json],
+                );
+            }
+            WriteOp::UpsertTemporalBaseline {
+                stream_key,
+                samples,
+                mean,
+                m2,
+            } => {
+                let _ = tx.execute(
+                    "INSERT INTO temporal_baselines (stream_key, samples, mean, m2, updated_utc)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(stream_key) DO UPDATE SET
+                        samples = excluded.samples,
+                        mean = excluded.mean,
+                        m2 = excluded.m2,
+                        updated_utc = excluded.updated_utc",
+                    params![stream_key, i64::from(samples), mean, m2, Utc::now().timestamp()],
+                );
+            }
+            WriteOp::SaveConvergenceCard {
+                ts_utc,
+                card_id,
+                score,
+                trend,
+                title,
+                payload_json,
+            } => {
+                let _ = tx.execute(
+                    "INSERT INTO convergence_history (ts_utc, card_id, score, trend, title, payload_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![ts_utc, card_id, i64::from(score), trend, title, payload_json],
+                );
+            }
             WriteOp::PruneOlderThan(cutoff) => {
                 let _ = tx.execute("DELETE FROM track_history WHERE ts_utc < ?1", params![cutoff]);
             }
@@ -513,6 +731,101 @@ mod tests {
         assert_eq!(st.track_rows, 1);
         assert_eq!(st.intel_rows, 1);
         assert_eq!(st.case_rows, 1);
+
+        vault.save_sweep_snapshot(
+            Utc::now().timestamp(),
+            "ESCALATING".into(),
+            "FLASH".into(),
+            "{\"vix\":21.5}".into(),
+        );
+        vault.upsert_temporal_baseline("telegram_bursts:GLOBAL:12".into(), 10, 2.5, 4.0);
+        vault.save_convergence_card(
+            Utc::now().timestamp(),
+            "GEO:44.5,33.5".into(),
+            91,
+            "RISING".into(),
+            "UA // MIL-AIR + THERMAL".into(),
+            "{}".into(),
+        );
+        vault.flush();
+
+        assert_eq!(vault.load_recent_sweep_snapshots(5).expect("sweeps").len(), 1);
+        assert_eq!(vault.load_temporal_baselines().expect("baselines").len(), 1);
+        assert_eq!(vault.load_recent_convergence(5).expect("conv").len(), 1);
+
+        vault.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_latest_tracks_by_domain_deduplicates_target_id() {
+        let dir = std::env::temp_dir().join(format!(
+            "argus_vault_sea_test_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(2)
+        ));
+        let db = dir.join("test_vault_sea.db");
+        let vault = IntelligenceVault::open_at(db).expect("open vault");
+
+        vault.enqueue_tracks(vec![
+            VaultTrackSample {
+                ts_utc: 1_700_000_100,
+                domain: "SEA".into(),
+                target_id: "271001001".into(),
+                callsign: "TCG-OLD".into(),
+                lat: 40.90,
+                lon: 28.90,
+                alt_m: None,
+                speed_kts: Some(12.0),
+                heading_deg: Some(180.0),
+                is_military: true,
+            },
+            VaultTrackSample {
+                ts_utc: 1_700_000_200,
+                domain: "SEA".into(),
+                target_id: "271001001".into(),
+                callsign: "TCG-NEW".into(),
+                lat: 41.02,
+                lon: 29.01,
+                alt_m: None,
+                speed_kts: Some(18.5),
+                heading_deg: Some(45.0),
+                is_military: true,
+            },
+            VaultTrackSample {
+                ts_utc: 1_700_000_150,
+                domain: "SEA".into(),
+                target_id: "271002002".into(),
+                callsign: "M/V BOSPHORUS".into(),
+                lat: 41.15,
+                lon: 29.08,
+                alt_m: None,
+                speed_kts: Some(11.0),
+                heading_deg: Some(10.0),
+                is_military: false,
+            },
+            VaultTrackSample {
+                ts_utc: 1_700_000_300,
+                domain: "AIR".into(),
+                target_id: "4ba901".into(),
+                callsign: "THY101".into(),
+                lat: 41.2,
+                lon: 28.7,
+                alt_m: Some(9000.0),
+                speed_kts: Some(420.0),
+                heading_deg: Some(90.0),
+                is_military: false,
+            },
+        ]);
+        vault.flush();
+
+        let sea = vault
+            .load_latest_tracks_by_domain("SEA", 10)
+            .expect("load latest sea");
+        assert_eq!(sea.len(), 2);
+        assert_eq!(sea[0].target_id, "271001001");
+        assert_eq!(sea[0].callsign, "TCG-NEW");
+        assert_eq!(sea[0].ts_utc, 1_700_000_200);
+        assert_eq!(sea[1].target_id, "271002002");
 
         vault.shutdown();
         let _ = fs::remove_dir_all(&dir);

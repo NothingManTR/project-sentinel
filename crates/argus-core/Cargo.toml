@@ -12,3 +12,5 @@ ratatui = { workspace = true }
 crossterm = { workspace = true }
 anyhow = { workspace = true }
 parking_lot = { workspace = true }
+sha2 = { workspace = true }
+quick-xml = { workspace = true }

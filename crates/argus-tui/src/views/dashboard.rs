@@ -176,16 +176,45 @@ fn render_ops_deck_layout(frame: &mut Frame, area: Rect, state: &mut AppState) {
         .filter(|c| c.score >= 25)
         .map(|c| format!(" │ CII#1 {}:{}", c.iso2, c.score))
         .unwrap_or_default();
+    let delta_tag = state
+        .latest_delta
+        .as_ref()
+        .map(|d| format!(" │ Δ{} {}", d.velocity.arrow(), d.tier.as_str()))
+        .unwrap_or_default();
+    let conv_tag = state
+        .convergence_cards
+        .first()
+        .map(|c| format!(" │ CONV:{}", c.score))
+        .unwrap_or_default();
+    let macro_tag: String = state
+        .macro_quotes
+        .iter()
+        .filter(|q| matches!(q.symbol.as_str(), "BZ=F" | "^VIX" | "GC=F" | "BTC-USD"))
+        .take(2)
+        .map(|q| {
+            let short = match q.symbol.as_str() {
+                "BZ=F" => "BRT",
+                "^VIX" => "VIX",
+                "GC=F" => "XAU",
+                "BTC-USD" => "BTC",
+                _ => q.symbol.as_str(),
+            };
+            format!(" {}:{:+.1}%", short, q.change_pct)
+        })
+        .collect();
     use argus_core::i18n::t;
     let map_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(map_border))
         .title(format!(
-            " [ ◆ {} ({}){} │ {} ] ",
+            " [ ◆ {} ({}){}{}{}{} │ {} ] ",
             t("GOTHAM KOMUTA HARITASI", "GOTHAM COMMAND MAP"),
             state.sensor_optics.label(),
             top_cii,
+            delta_tag,
+            conv_tag,
+            macro_tag,
             t("Alt+L:Duzen │ L:Graf │ K:Kokpit │ Z:TamEkran", "Alt+L:Layout │ L:Graph │ K:Cockpit │ Z:Fullscreen")
         ))
         .style(Style::default().bg(BG_PRIMARY));

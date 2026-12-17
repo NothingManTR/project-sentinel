@@ -308,6 +308,134 @@ impl WhiteboardState {
     }
 }
 
+/// Sentinel v3 (OSIRIS Save-an-Area AOI Export esinli):
+/// Çizili poligon içindeki (veya poligon yoksa harita merkezinden 250 km yarıçap içindeki)
+/// tüm canlı hedefleri (Uçak, Gemi, Termal Küme, Telegram OSINT, CCTV, Overpass POI) RFC 7946 GeoJSON olarak dışa aktarır.
+pub fn export_aoi_geojson_with_targets(
+    state: &crate::state::AppState,
+    dir: &Path,
+) -> anyhow::Result<(PathBuf, usize)> {
+    fs::create_dir_all(dir)?;
+    let active_poly: Option<&MapAnnotation> = state
+        .whiteboard
+        .annotations
+        .iter()
+        .rev()
+        .find(|a| a.kind == AnnotationKind::Polygon && a.points.len() >= 3);
+
+    let in_aoi = |lat: f64, lon: f64| -> bool {
+        if !lat.is_finite() || !lon.is_finite() {
+            return false;
+        }
+        if let Some(poly) = active_poly {
+            point_in_polygon(lon, lat, &poly.points)
+        } else {
+            crate::geo::haversine_km(state.map_center_lat, state.map_center_lon, lat, lon) <= 250.0
+        }
+    };
+
+    let mut features: Vec<serde_json::Value> = Vec::new();
+    let mut entity_count = 0usize;
+
+    if let Some(poly) = active_poly {
+        let mut ring: Vec<[f64; 2]> = poly.points.iter().map(|(lo, la)| [*lo, *la]).collect();
+        if ring.first() != ring.last() {
+            if let Some(first) = ring.first().copied() {
+                ring.push(first);
+            }
+        }
+        features.push(serde_json::json!({
+            "type": "Feature",
+            "properties": { "layer": "AOI", "name": poly.name, "id": poly.id },
+            "geometry": { "type": "Polygon", "coordinates": [ring] }
+        }));
+    }
+
+    for t in state.air_targets.iter() {
+        if in_aoi(t.geo.lat, t.geo.lon) {
+            entity_count += 1;
+            features.push(serde_json::json!({
+                "type": "Feature",
+                "properties": {
+                    "layer": "AIR",
+                    "id": t.id,
+                    "callsign": t.callsign,
+                    "is_military": t.is_military,
+                    "alt_m": t.geo.alt_m,
+                    "speed_kts": t.speed_kts
+                },
+                "geometry": { "type": "Point", "coordinates": [t.geo.lon, t.geo.lat] }
+            }));
+        }
+    }
+    for t in state.sea_targets.iter() {
+        if in_aoi(t.geo.lat, t.geo.lon) {
+            entity_count += 1;
+            features.push(serde_json::json!({
+                "type": "Feature",
+                "properties": { "layer": "SEA", "id": t.id, "callsign": t.callsign, "is_military": t.is_military },
+                "geometry": { "type": "Point", "coordinates": [t.geo.lon, t.geo.lat] }
+            }));
+        }
+    }
+    for tc in &state.thermal_clusters {
+        if in_aoi(tc.lat, tc.lon) {
+            entity_count += 1;
+            features.push(serde_json::json!({
+                "type": "Feature",
+                "properties": { "layer": "THERMAL", "id": tc.id, "frp_mw": tc.total_frp_mw, "context": tc.context.label() },
+                "geometry": { "type": "Point", "coordinates": [tc.lon, tc.lat] }
+            }));
+        }
+    }
+    for tg in state.telegram_posts.iter() {
+        if let (Some(la), Some(lo)) = (tg.lat, tg.lon) {
+            if in_aoi(la, lo) {
+                entity_count += 1;
+                features.push(serde_json::json!({
+                    "type": "Feature",
+                    "properties": { "layer": "TELEGRAM", "channel": tg.channel, "headline": tg.headline, "url": tg.url },
+                    "geometry": { "type": "Point", "coordinates": [lo, la] }
+                }));
+            }
+        }
+    }
+    for cam in &state.cctv_cameras {
+        if in_aoi(cam.lat, cam.lon) {
+            entity_count += 1;
+            features.push(serde_json::json!({
+                "type": "Feature",
+                "properties": { "layer": "CCTV", "id": cam.id, "name": cam.name, "snapshot_url": cam.snapshot_url },
+                "geometry": { "type": "Point", "coordinates": [cam.lon, cam.lat] }
+            }));
+        }
+    }
+    for poi in &state.tactical_pois {
+        if in_aoi(poi.lat, poi.lon) {
+            entity_count += 1;
+            features.push(serde_json::json!({
+                "type": "Feature",
+                "properties": { "layer": "POI", "name": poi.name, "category": poi.category },
+                "geometry": { "type": "Point", "coordinates": [poi.lon, poi.lat] }
+            }));
+        }
+    }
+
+    let ts = Utc::now().format("%Y%m%d_%H%M%S");
+    let path = dir.join(format!("aoi_{}.geojson", ts));
+    let payload = serde_json::json!({
+        "type": "FeatureCollection",
+        "properties": {
+            "exported_at": Utc::now().to_rfc3339(),
+            "entity_count": entity_count,
+            "aoi_name": active_poly.map(|p| p.name.as_str()).unwrap_or("250km-Center-Radius")
+        },
+        "features": features
+    });
+    fs::write(&path, serde_json::to_string_pretty(&payload)?)?;
+    Ok((path, entity_count))
+}
+
 /// Işın atma (ray-casting) algoritması ile (lon, lat) noktasının çokgen içinde olup olmadığını test eder.
 pub fn point_in_polygon(lon: f64, lat: f64, polygon: &[(f64, f64)]) -> bool {
     if polygon.len() < 3 || !lon.is_finite() || !lat.is_finite() {
@@ -358,6 +486,27 @@ mod tests {
 
         let gj = wb.to_geojson_string();
         assert!(gj.contains("\"Polygon\""));
+
+        let mut st = crate::state::AppState::new(crate::config::AppConfig::default());
+        st.whiteboard = wb.clone();
+        st.cctv_cameras.push(crate::types::CctvCamera {
+            id: "CAM-IST".into(),
+            name: "Bosphorus Cam".into(),
+            region: "TR".into(),
+            source: "Test".into(),
+            lat: 41.05,
+            lon: 29.02,
+            snapshot_url: "https://example.org/cam.jpg".into(),
+        });
+        let tmp = std::env::temp_dir().join(format!(
+            "argus_aoi_test_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(1)
+        ));
+        let (path, cnt) = export_aoi_geojson_with_targets(&st, &tmp).expect("aoi export");
+        assert_eq!(cnt, 1);
+        let raw = fs::read_to_string(&path).expect("read geojson");
+        assert!(raw.contains("Bosphorus Cam"));
+        let _ = fs::remove_dir_all(&tmp);
         assert!(gj.contains("MARMARA-GF"));
         let kml = wb.to_kml_string();
         assert!(kml.contains("<LinearRing>"));

@@ -1,6 +1,6 @@
-use super::App;
+use crate::bootstrap::ArgusController;
 use crate::audio::{AudioManager, SoundEffect};
-use crate::widgets::command_palette::PaletteCommand;
+use crate::palette::PaletteCommand;
 use argus_core::state::AppState;
 use argus_core::types::{
     ActiveView, AircraftMediaStatus, Domain, PendingNotification, TargetTrack, ThreatSeverity,
@@ -9,8 +9,8 @@ use chrono::Utc;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
-impl App {
-    pub(super) fn spawn_flight_schedule(
+impl ArgusController {
+    pub fn spawn_flight_schedule(
         state_arc: &Arc<RwLock<AppState>>,
         st: &mut AppState,
         track: &TargetTrack,
@@ -46,11 +46,11 @@ impl App {
     }
 
 
-    pub(super) fn is_ai_dialog_title(title: &str) -> bool {
+    pub fn is_ai_dialog_title(title: &str) -> bool {
         title.contains("AI ANALIZ")
     }
 
-    pub(super) fn append_dialog_to_notepad(st: &mut AppState) {
+    pub fn append_dialog_to_notepad(st: &mut AppState) {
         let stamp = Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
         let exported = format!(
             "\n--- [{}] {} ---\n{}\n",
@@ -76,7 +76,7 @@ impl App {
             .push("[*] RAPOR notes.txt DOSYASINA AKTARILDI".to_string());
     }
 
-    pub(super) fn run_notepad_action(st: &mut AppState, act: usize) {
+    pub fn run_notepad_action(st: &mut AppState, act: usize) {
         let is_readonly_html = st.notepad.active_file.ends_with(".html");
         match act {
             0 => {
@@ -129,7 +129,7 @@ impl App {
         }
     }
 
-    pub(super) fn spawn_ai_sitrep(state_arc: &Arc<RwLock<AppState>>, st: &mut AppState, force_refresh: bool) {
+    pub fn spawn_ai_sitrep(state_arc: &Arc<RwLock<AppState>>, st: &mut AppState, force_refresh: bool) {
         if st.ai_analysis_running {
             return;
         }
@@ -250,7 +250,7 @@ impl App {
         });
     }
 
-    pub(super) fn spawn_ai_followup(
+    pub fn spawn_ai_followup(
         state_arc: &Arc<RwLock<AppState>>,
         st: &mut AppState,
         question: String,
@@ -359,7 +359,7 @@ impl App {
         });
     }
 
-    pub(super) fn spawn_aircraft_photo(state_arc: &Arc<RwLock<AppState>>, st: &mut AppState, icao: &str) {
+    pub fn spawn_aircraft_photo(state_arc: &Arc<RwLock<AppState>>, st: &mut AppState, icao: &str) {
         let key = icao.trim().to_lowercase();
         if key.len() < 4 {
             return;
@@ -409,7 +409,7 @@ impl App {
     }
 
 
-    pub(super) fn toggle_map_aircraft_shapes(st: &mut AppState) {
+    pub fn toggle_map_aircraft_shapes(st: &mut AppState) {
         let next = st.map_icon_pack.next();
         st.map_icon_pack = next;
         st.map_aircraft_shapes = next != argus_core::types::MapIconPack::Classic;
@@ -421,15 +421,15 @@ impl App {
                 format!(
                     "SIMGE PAKETI: {} | {}",
                     next.label(),
-                    crate::widgets::icon_pack::bottom_legend(next, false)
+                    crate::icon_pack::bottom_legend(next, false)
                 )
             }
             argus_core::types::MapIconPack::ArgusTactical => {
-                if crate::widgets::icon_pack::tactical_font_installed() {
+                if crate::icon_pack::tactical_font_installed() {
                     format!(
                         "SIMGE PAKETI: {} | {}",
                         next.label(),
-                        crate::widgets::icon_pack::bottom_legend(next, false)
+                        crate::icon_pack::bottom_legend(next, false)
                     )
                 } else {
                     "SIMGE PAKETI: ARGUS TAKTIK (Uyari: ArgusTactical.ttf ~/.local/share/fonts icinde bulunamadi)"
@@ -438,7 +438,7 @@ impl App {
             }
             argus_core::types::MapIconPack::Custom => {
                 let (path, created) =
-                    crate::widgets::icon_pack::ensure_and_reload_custom_icons();
+                    crate::icon_pack::ensure_and_reload_custom_icons();
                 if created {
                     format!("SIMGE PAKETI: OZEL (Sablon olusturuldu: {})", path.display())
                 } else {
@@ -449,7 +449,7 @@ impl App {
         let _ = st.save_session();
     }
 
-    pub(super) fn toggle_sdr_scanner(st: &mut AppState) {
+    pub fn toggle_sdr_scanner(st: &mut AppState) {
         st.sdr_scanner_enabled = !st.sdr_scanner_enabled;
         if !st.sdr_scanner_enabled {
             st.sdr_scan_locked = false;
@@ -461,7 +461,7 @@ impl App {
         };
     }
 
-    pub(super) fn toggle_sdr_vox(st: &mut AppState) {
+    pub fn toggle_sdr_vox(st: &mut AppState) {
         st.sdr_vox_enabled = !st.sdr_vox_enabled;
         st.live_status = if st.sdr_vox_enabled {
             "AKILLI VOX OTO-KAYIT ACIK (recordings/vox_*.wav)".to_string()
@@ -470,7 +470,7 @@ impl App {
         };
     }
 
-    pub(super) fn toggle_sdr_cw(st: &mut AppState) {
+    pub fn toggle_sdr_cw(st: &mut AppState) {
         st.sdr_cw_enabled = !st.sdr_cw_enabled;
         if !st.sdr_cw_enabled {
             st.sdr_cw_text.clear();
@@ -483,7 +483,7 @@ impl App {
         };
     }
 
-    pub(super) fn toggle_sdr_record(st: &mut AppState) {
+    pub fn toggle_sdr_record(st: &mut AppState) {
         st.sdr_recording = !st.sdr_recording;
         if !st.sdr_recording && !st.is_radio_playing {
             st.sdr_rec_path.clear();
@@ -495,13 +495,13 @@ impl App {
         };
     }
 
-    pub(super) fn sync_radio_state(audio: &AudioManager, st: &AppState) {
+    pub fn sync_radio_state(audio: &AudioManager, st: &AppState) {
         audio.set_radio_playing(st.is_radio_playing);
     }
 
     /// Hava filtresi uygular; CENTCOM filtrelerinde mini-haritayi CENTCOM harekat alanina,
     /// Kuresel filtrelerde dunya geneline, TR/EUCOM filtresinde Turkiye/Avrupa'ya odaklar
-    pub(super) fn apply_air_filter(st: &mut AppState, idx: usize) {
+    pub fn apply_air_filter(st: &mut AppState, idx: usize) {
         st.air_filter = idx.min(5);
         st.air_scroll = 0;
         st.follow_target_id = None;
@@ -528,7 +528,7 @@ impl App {
         }
     }
 
-    pub(super) fn step_scroll(cur: usize, delta: isize, max_pos: usize) -> usize {
+    pub fn step_scroll(cur: usize, delta: isize, max_pos: usize) -> usize {
         if delta < 0 {
             cur.min(max_pos).saturating_sub(delta.unsigned_abs())
         } else {
@@ -536,7 +536,7 @@ impl App {
         }
     }
 
-    pub(super) fn visible_air_count(st: &mut AppState) -> usize {
+    pub fn visible_air_count(st: &mut AppState) -> usize {
         let q = st.search_query.to_lowercase();
         st.ensure_air_indices();
         if q.is_empty() {
@@ -556,7 +556,7 @@ impl App {
             .count()
     }
 
-    pub(super) fn visible_sea_indices(st: &mut AppState) -> Vec<(usize, usize)> {
+    pub fn visible_sea_indices(st: &mut AppState) -> Vec<(usize, usize)> {
         let q = st.search_query.to_lowercase();
         st.ensure_sea_indices();
         if q.is_empty() {
@@ -586,13 +586,13 @@ impl App {
             .collect()
     }
 
-    pub(super) fn vessel_at_visible(st: &mut AppState, pos: usize) -> Option<TargetTrack> {
+    pub fn vessel_at_visible(st: &mut AppState, pos: usize) -> Option<TargetTrack> {
         let visible = Self::visible_sea_indices(st);
         let &(_, buf_idx) = visible.get(pos)?;
         st.sea_targets.get(buf_idx).cloned()
     }
 
-    pub(super) fn sync_sea_selection(st: &mut AppState) {
+    pub fn sync_sea_selection(st: &mut AppState) {
         let visible = Self::visible_sea_indices(st);
         let max_pos = visible.len().saturating_sub(1);
         st.sea_scroll = st.sea_scroll.min(max_pos);
@@ -606,7 +606,7 @@ impl App {
         }
     }
 
-    pub(super) fn filtered_prox_indices(st: &mut AppState) -> Vec<usize> {
+    pub fn filtered_prox_indices(st: &mut AppState) -> Vec<usize> {
         let q = st.search_query.to_lowercase();
         st.ensure_proximity_indices();
         if q.is_empty() {
@@ -625,7 +625,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn filtered_sat_indices(st: &AppState) -> Vec<usize> {
+    pub fn filtered_sat_indices(st: &AppState) -> Vec<usize> {
         let q = st.search_query.trim().to_lowercase();
         st.satellites
             .iter()
@@ -639,7 +639,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn filtered_cyber_indices(st: &AppState) -> Vec<usize> {
+    pub fn filtered_cyber_indices(st: &AppState) -> Vec<usize> {
         let q = st.search_query.trim().to_lowercase();
         st.cyber_incidents
             .iter()
@@ -656,7 +656,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn filtered_sdr_indices(st: &AppState) -> Vec<usize> {
+    pub fn filtered_sdr_indices(st: &AppState) -> Vec<usize> {
         let q = st.search_query.to_lowercase();
         st.sdr_nodes
             .iter()
@@ -671,7 +671,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn filtered_masint_tab_indices(st: &AppState, tab: usize) -> Vec<usize> {
+    pub fn filtered_masint_tab_indices(st: &AppState, tab: usize) -> Vec<usize> {
         let q = st.search_query.trim().to_lowercase();
         match tab {
             1 => st
@@ -725,7 +725,7 @@ impl App {
         }
     }
 
-    pub(super) fn filtered_alerts_and_fusions(st: &AppState) -> (Vec<usize>, Vec<usize>) {
+    pub fn filtered_alerts_and_fusions(st: &AppState) -> (Vec<usize>, Vec<usize>) {
         let q = st.search_query.trim().to_lowercase();
         let alerts_rev: Vec<usize> = st
             .alerts
@@ -754,7 +754,7 @@ impl App {
         (alerts_rev, fusions)
     }
 
-    pub(super) fn filtered_notepad_indices(st: &AppState) -> Vec<usize> {
+    pub fn filtered_notepad_indices(st: &AppState) -> Vec<usize> {
         let q = st.search_query.trim().to_lowercase();
         st.notepad
             .files
@@ -765,7 +765,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn sync_active_view_after_search(st: &mut AppState) {
+    pub fn sync_active_view_after_search(st: &mut AppState) {
         match st.active_view {
             ActiveView::AirTracks => {
                 st.air_scroll = 0;
@@ -812,7 +812,7 @@ impl App {
         }
     }
 
-    pub(super) fn open_inspected_dossier(st: &mut AppState) -> bool {
+    pub fn open_inspected_dossier(st: &mut AppState) -> bool {
         let dom = st.selected_domain;
         let row = st.selected_row;
         if matches!(dom, 1 | 3 | 4 | 30 | 50 | 51 | 52 | 53 | 54 | 55 | 56) {
@@ -835,7 +835,7 @@ impl App {
         false
     }
 
-    pub(super) fn filtered_news_indices(st: &AppState) -> Vec<usize> {
+    pub fn filtered_news_indices(st: &AppState) -> Vec<usize> {
         let q_lower = st.search_query.to_lowercase();
         st.news
             .iter()
@@ -857,7 +857,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn filtered_acled_indices(st: &AppState) -> Vec<usize> {
+    pub fn filtered_acled_indices(st: &AppState) -> Vec<usize> {
         let q_lower = st.search_query.to_lowercase();
         st.acled_events
             .iter()
@@ -874,7 +874,7 @@ impl App {
             .collect()
     }
 
-    pub(super) fn apply_osint_category(st: &mut AppState, cat: usize) {
+    pub fn apply_osint_category(st: &mut AppState, cat: usize) {
         let cat = cat.min(5);
         st.news_filter = cat;
         st.news_scroll = 0;
@@ -889,7 +889,7 @@ impl App {
         }
     }
 
-    pub(super) fn apply_masint_tab(st: &mut AppState, tid: usize) {
+    pub fn apply_masint_tab(st: &mut AppState, tid: usize) {
         st.masint_tab = tid.min(4);
         st.geo_scroll = 0;
         st.radiation_scroll = 0;
@@ -919,7 +919,7 @@ impl App {
         Self::select_item_for_inspector(st, dom, first_idx);
     }
 
-    pub(super) fn focus_fusion_cluster(st: &mut AppState, fc_idx: usize, is_double_click: bool) -> bool {
+    pub fn focus_fusion_cluster(st: &mut AppState, fc_idx: usize, is_double_click: bool) -> bool {
         if fc_idx >= st.fusion_clusters.len() {
             return false;
         }
@@ -938,7 +938,7 @@ impl App {
         is_double_click && Self::open_item_dossier(st, 55, fc_idx)
     }
 
-    pub(super) fn handle_alert_click(
+    pub fn handle_alert_click(
         st: &mut AppState,
         alert_idx: usize,
         is_double_click: bool,
@@ -1147,7 +1147,7 @@ impl App {
         Some(SoundEffect::Click)
     }
 
-    pub(super) fn select_item_for_inspector(st: &mut AppState, tile_idx: usize, row_idx: usize) {
+    pub fn select_item_for_inspector(st: &mut AppState, tile_idx: usize, row_idx: usize) {
         st.selected_domain = tile_idx;
         st.selected_row = row_idx;
         match tile_idx {
@@ -1286,7 +1286,7 @@ impl App {
         }
     }
 
-    pub(super) fn resolve_ruler_pin(st: &mut AppState) -> (f64, f64, String) {
+    pub fn resolve_ruler_pin(st: &mut AppState) -> (f64, f64, String) {
         if let Some(t) = st.inspected_target() {
             let lbl = if t.callsign.trim().is_empty() {
                 t.id
@@ -1299,7 +1299,7 @@ impl App {
         }
     }
 
-    pub(super) fn focus_selected_on_map(st: &mut AppState) {
+    pub fn focus_selected_on_map(st: &mut AppState) {
         let non_track_coord: Option<(f64, f64, String)> = match st.selected_domain {
             3 => st
                 .satellites
@@ -1365,7 +1365,7 @@ impl App {
         }
     }
 
-    pub(super) fn toggle_selected_follow(st: &mut AppState) {
+    pub fn toggle_selected_follow(st: &mut AppState) {
         if let Some(id) = st.selected_target_id.clone() {
             if st.follow_target_id.as_deref() == Some(id.as_str()) {
                 st.follow_target_id = None;
@@ -1378,7 +1378,7 @@ impl App {
         }
     }
 
-    pub(super) fn toggle_selected_watchlist(st: &mut AppState) {
+    pub fn toggle_selected_watchlist(st: &mut AppState) {
         if let Some(id) = st.selected_target_id.clone() {
             if st.watchlist.contains(&id) {
                 st.watchlist.remove(&id);
@@ -1391,7 +1391,7 @@ impl App {
         }
     }
 
-    pub(super) fn launch_web_map(st: &mut AppState) {
+    pub fn launch_web_map(st: &mut AppState) {
         let Some(url) = crate::web_map::active_url() else {
             st.live_status = "WEB HARITA SUNUCUSU BASLATILAMADI".to_string();
             return;
@@ -1409,7 +1409,7 @@ impl App {
     }
 
     /// Y-1: Kritik alarmlari Linux masaustu (`notify-send`) ve opsiyonel Webhook uzerinden iletir.
-    pub(super) fn dispatch_notifications(
+    pub fn dispatch_notifications(
         batch: Vec<PendingNotification>,
         desktop_enabled: bool,
         webhook_url: Option<String>,
@@ -1449,7 +1449,7 @@ impl App {
     }
 
     /// U-2: `39.92, 32.85` veya `39.92 32.85` bicimindeki koordinat girdisini cozumler.
-    pub(super) fn parse_lat_lon(raw: &str) -> Option<(f64, f64)> {
+    pub fn parse_lat_lon(raw: &str) -> Option<(f64, f64)> {
         let cleaned = raw.replace([';', '/'], ",");
         let parts: Vec<&str> = if cleaned.contains(',') {
             cleaned.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()
@@ -1468,7 +1468,7 @@ impl App {
         }
     }
 
-    pub(super) fn apply_geoint_goto(st: &mut AppState) -> bool {
+    pub fn apply_geoint_goto(st: &mut AppState) -> bool {
         if let Some((lat, lon)) = Self::parse_lat_lon(&st.geoint_goto_input) {
             st.follow_target_id = None;
             st.map_center_lat = lat;
@@ -1501,7 +1501,7 @@ impl App {
         }
     }
 
-    pub(super) fn apply_region_preset(st: &mut AppState, p_idx: usize) {
+    pub fn apply_region_preset(st: &mut AppState, p_idx: usize) {
         st.follow_target_id = None;
         st.hud_flap_frame = 4;
         match p_idx {
@@ -1539,7 +1539,7 @@ impl App {
     }
 
     /// U-1: Komut Paleti (`Ctrl+K`) uzerinden secilen komutu calistirir.
-    pub(super) fn execute_palette_command(&self, st: &mut AppState, cmd: PaletteCommand) {
+    pub fn execute_palette_command(&self, st: &mut AppState, cmd: PaletteCommand) {
         st.command_palette.is_open = false;
         st.command_palette.query.clear();
         st.command_palette.selected_idx = 0;
@@ -1694,26 +1694,137 @@ impl App {
             PaletteCommand::ToggleLanguage => {
                 Self::toggle_language(st);
             }
+            PaletteCommand::ExportAoiGeoJson => {
+                Self::export_aoi_geojson(st);
+            }
+            PaletteCommand::ToggleCctvLayer => {
+                st.show_cctv_layer = !st.show_cctv_layer;
+                st.live_status = format!(
+                    "CCTV: {} ({} cam)",
+                    if st.show_cctv_layer { "ON" } else { "OFF" },
+                    st.cctv_cameras.len()
+                );
+            }
+            PaletteCommand::VerifyActiveClaim => {
+                Self::run_claim_verification(st);
+            }
+            PaletteCommand::RunOiForecast => {
+                self.spawn_oi_forecast(st);
+            }
         }
+    }
+
+    pub fn export_aoi_geojson(st: &mut AppState) {
+        let dir = std::path::PathBuf::from("reports");
+        match argus_core::whiteboard::export_aoi_geojson_with_targets(st, &dir) {
+            Ok((path, count)) => {
+                let pstr = path.display().to_string();
+                st.last_aoi_export_path = Some(pstr.clone());
+                st.live_status = format!("AOI GeoJSON OK ({} targets) -> {}", count, pstr);
+            }
+            Err(e) => {
+                st.live_status = format!("AOI Export ERR: {}", e);
+            }
+        }
+    }
+
+    pub fn run_claim_verification(st: &mut AppState) {
+        let (claim, loc_hint) = if let Some(case) = st.ach_cases.get(st.active_ach_case_idx) {
+            if let Some(ev) = case.evidence.get(st.ach_cursor_row) {
+                (ev.summary.clone(), Some(case.title.clone()))
+            } else {
+                (case.title.clone(), None)
+            }
+        } else if let Some(tg) = st.telegram_posts.iter().next_back() {
+            (tg.headline.clone(), tg.location_name.clone())
+        } else {
+            (
+                "Active military & thermal activity near monitored sector".to_string(),
+                None,
+            )
+        };
+        let rep = argus_core::tradecraft::verify_claim(
+            st,
+            &claim,
+            loc_hint.as_deref(),
+            Some((st.map_center_lat, st.map_center_lon)),
+        );
+        let mut lines = vec![
+            format!("CLAIM: {}", rep.claim),
+            format!("VERDICT: {} | NATO ADMIRALTY: [{}]", rep.verdict, rep.suggested_admiralty),
+            String::new(),
+            "--- SUPPORTING TELEMETRY ---".to_string(),
+        ];
+        if rep.supporting_evidence.is_empty() {
+            lines.push("  (None)".to_string());
+        } else {
+            for s in &rep.supporting_evidence {
+                lines.push(format!("  + {}", s));
+            }
+        }
+        if !rep.conflicting_evidence.is_empty() {
+            lines.push(String::new());
+            lines.push("--- CONFLICTING / MISSING TELEMETRY ---".to_string());
+            for c in &rep.conflicting_evidence {
+                lines.push(format!("  - {}", c));
+            }
+        }
+        st.last_claim_verification = Some(rep);
+        st.open_dialog("SENTINEL v3 // CLAIM VERIFICATION".to_string(), lines);
+    }
+
+    pub fn spawn_oi_forecast(&self, st: &mut AppState) {
+        if st.ai_analysis_running {
+            st.live_status = "AI / OI Forecast already running...".to_string();
+            return;
+        }
+        let question = st
+            .ach_cases
+            .get(st.active_ach_case_idx)
+            .map(|c| c.title.clone())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "72-hour geopolitical escalation risk across active theaters".to_string());
+        let prompt = argus_ingest::gemini_intel::build_oi_forecast_prompt(st, &question);
+        let cfg = st.config.clone();
+        st.ai_analysis_running = true;
+        st.live_status = format!("OI FORECAST RUNNING: {}...", question);
+        let state_clone = Arc::clone(&self.state);
+        tokio::spawn(async move {
+            let sys = "You are ORACLE, a calibrated geopolitical forecasting analyst following ICD 203 and Pythia/MiroFish multi-actor simulation methodology.";
+            let res = argus_ingest::llm_router::generate_routed_completion(&cfg, sys, &prompt).await;
+            let mut lock = state_clone.write();
+            lock.ai_analysis_running = false;
+            match res {
+                Ok(text) => {
+                    let lines: Vec<String> = text.lines().map(String::from).collect();
+                    lock.ai_last_report = Some((chrono::Utc::now(), text));
+                    lock.live_status = "OI FORECAST COMPLETE".to_string();
+                    lock.open_dialog("SENTINEL v3 // OI MULTI-ACTOR FORECAST".to_string(), lines);
+                }
+                Err(e) => {
+                    lock.live_status = format!("OI Forecast ERR: {}", e);
+                }
+            }
+        });
     }
 
     // =========================================================================
     // FAZ 1–3: OPTIK, NEARBY, ANALIST SORGU, KOKPIT, WHITEBOARD, DUNYA RADYOSU
     // =========================================================================
 
-    pub(super) fn cycle_sensor_optics(st: &mut AppState) {
+    pub fn cycle_sensor_optics(st: &mut AppState) {
         let next = st.sensor_optics.next();
         Self::set_sensor_optics(st, next);
     }
 
-    pub(super) fn set_sensor_optics(st: &mut AppState, optics: argus_core::theme::SensorOptics) {
+    pub fn set_sensor_optics(st: &mut AppState, optics: argus_core::theme::SensorOptics) {
         st.sensor_optics = optics;
         st.force_terminal_clear = true;
         st.live_status = format!("SENSOR OPTIGI: {}", optics.label());
         let _ = st.save_session();
     }
 
-    pub(super) fn refresh_nearby_contacts(st: &mut AppState) {
+    pub fn refresh_nearby_contacts(st: &mut AppState) {
         let Some(r_km) = st.nearby_radius_km else {
             st.nearby_contacts_cache.clear();
             return;
@@ -1726,7 +1837,7 @@ impl App {
             argus_core::analyst::find_nearby_contacts(st, c_lat, c_lon, r_km, 24);
     }
 
-    pub(super) fn cycle_nearby_radius(st: &mut AppState) {
+    pub fn cycle_nearby_radius(st: &mut AppState) {
         st.nearby_radius_km = match st.nearby_radius_km {
             None => Some(25.0),
             Some(r) if r < 50.0 => Some(100.0),
@@ -1746,7 +1857,7 @@ impl App {
         };
     }
 
-    pub(super) fn select_nearby_contact(st: &mut AppState, idx: usize) {
+    pub fn select_nearby_contact(st: &mut AppState, idx: usize) {
         let Some(c) = st.nearby_contacts_cache.get(idx).cloned() else {
             return;
         };
@@ -1767,7 +1878,7 @@ impl App {
         );
     }
 
-    pub(super) fn toggle_cockpit(st: &mut AppState) {
+    pub fn toggle_cockpit(st: &mut AppState) {
         if st.active_view == ActiveView::Cockpit {
             st.set_view(ActiveView::Dashboard);
             st.live_status = "KOKPIT GORUNUMUNDEN CIKILDI".to_string();
@@ -1801,7 +1912,7 @@ impl App {
             .to_string();
     }
 
-    pub(super) fn cycle_cockpit_target(st: &mut AppState) {
+    pub fn cycle_cockpit_target(st: &mut AppState) {
         st.ensure_air_indices();
         if st.cached_air_indices.is_empty() {
             return;
@@ -1833,7 +1944,7 @@ impl App {
         }
     }
 
-    pub(super) fn toggle_draw_mode(st: &mut AppState) {
+    pub fn toggle_draw_mode(st: &mut AppState) {
         st.whiteboard.active = !st.whiteboard.active;
         if st.whiteboard.active {
             st.geoint_layers |= 1u32 << 19;
@@ -1851,7 +1962,7 @@ impl App {
         }
     }
 
-    pub(super) fn finish_whiteboard_draw(st: &mut AppState) {
+    pub fn finish_whiteboard_draw(st: &mut AppState) {
         if let Some(ann) = st.whiteboard.finish_draft(None) {
             let _ = st.whiteboard.save_scene();
             st.live_status = format!(
@@ -1868,7 +1979,7 @@ impl App {
         }
     }
 
-    pub(super) fn export_whiteboard_geojson(st: &mut AppState) {
+    pub fn export_whiteboard_geojson(st: &mut AppState) {
         match st
             .whiteboard
             .export_geojson_and_kml(std::path::Path::new("reports"))
@@ -1886,7 +1997,7 @@ impl App {
         }
     }
 
-    pub(super) fn execute_analyst_query(st: &mut AppState) {
+    pub fn execute_analyst_query(st: &mut AppState) {
         let q = st.analyst_input.trim().to_string();
         if q.is_empty() {
             st.analyst_bar_active = false;
@@ -1912,7 +2023,7 @@ impl App {
         st.analyst_last_answer = Some(ans);
     }
 
-    pub(super) fn toggle_world_radio_audio(&self, st: &mut AppState) {
+    pub fn toggle_world_radio_audio(&self, st: &mut AppState) {
         if st.world_radio_playing {
             st.world_radio_playing = false;
             st.world_radio_status = "Durduruldu".to_string();
@@ -1933,7 +2044,7 @@ impl App {
         self.audio.play_world_radio(Some(stn.stream_url));
     }
 
-    pub(super) fn step_world_radio(&self, st: &mut AppState, delta: i32) {
+    pub fn step_world_radio(&self, st: &mut AppState, delta: i32) {
         let len = st.world_radios.len();
         if len == 0 {
             return;
@@ -1950,7 +2061,7 @@ impl App {
         self.select_world_radio(st, next, st.world_radio_playing);
     }
 
-    pub(super) fn select_world_radio(&self, st: &mut AppState, idx: usize, autoplay: bool) {
+    pub fn select_world_radio(&self, st: &mut AppState, idx: usize, autoplay: bool) {
         let Some(stn) = st.world_radios.get(idx).cloned() else {
             return;
         };
@@ -1971,12 +2082,12 @@ impl App {
     // GOTHAM TERMINAL: KOMUTA YERLESIMI, LINK ANALIZI, VAKA, CII & SIBER PIVOT
     // =========================================================================
 
-    pub(super) fn cycle_dashboard_layout(st: &mut AppState) {
+    pub fn cycle_dashboard_layout(st: &mut AppState) {
         st.dashboard_layout = st.dashboard_layout.next();
         st.live_status = format!("KOMUTA MASASI DUZENI: {}", st.dashboard_layout.label());
     }
 
-    pub(super) fn toggle_graph_view(st: &mut AppState) {
+    pub fn toggle_graph_view(st: &mut AppState) {
         if st.active_view == ActiveView::Graph {
             st.set_view(ActiveView::Dashboard);
             st.live_status = "LINK ANALIZI GRAFIGINDEN CIKILDI".to_string();
@@ -2001,7 +2112,7 @@ impl App {
         st.live_status = "GOTHAM LINK ANALIZI GRAFIGI ACIK (Oklar: Kenar | Enter: Pivot | S: STIX 2.1)".to_string();
     }
 
-    pub(super) fn graph_pivot_edge(st: &mut AppState, edge_idx: usize) {
+    pub fn graph_pivot_edge(st: &mut AppState, edge_idx: usize) {
         let Some(cid) = st.graph_center_id.clone() else {
             return;
         };
@@ -2024,7 +2135,7 @@ impl App {
         }
     }
 
-    pub(super) fn export_ontology_stix(st: &mut AppState) {
+    pub fn export_ontology_stix(st: &mut AppState) {
         let center = st.graph_center_id.as_deref();
         match st
             .ontology
@@ -2043,7 +2154,7 @@ impl App {
         }
     }
 
-    pub(super) fn add_selected_to_case(&self, st: &mut AppState) {
+    pub fn add_selected_to_case(&self, st: &mut AppState) {
         if let Some(t) = st.inspected_target() {
             let summary = format!(
                 "{} ({}) @ {:.3}N,{:.3}E | {} | {}",
@@ -2091,7 +2202,7 @@ impl App {
         }
     }
 
-    pub(super) fn export_case_bundle(st: &mut AppState) {
+    pub fn export_case_bundle(st: &mut AppState) {
         match st
             .active_case
             .export_case_bundle(&st.ontology, std::path::Path::new("reports"))
@@ -2109,7 +2220,7 @@ impl App {
         }
     }
 
-    pub(super) fn focus_cii_country(st: &mut AppState, idx: usize) {
+    pub fn focus_cii_country(st: &mut AppState, idx: usize) {
         if let Some(c) = st.cii_rankings.get(idx).cloned() {
             st.follow_target_id = None;
             st.map_center_lat = c.lat;
@@ -2123,7 +2234,7 @@ impl App {
         }
     }
 
-    pub(super) fn spawn_cyber_pivot(&self, st: &mut AppState) {
+    pub fn spawn_cyber_pivot(&self, st: &mut AppState) {
         let ind = st.shodan_input_ip.trim().to_string();
         if ind.is_empty() || st.cyber_pivot_running {
             return;
@@ -2182,7 +2293,7 @@ impl App {
     // SENTINEL v2: NAV RAIL, SQLite VAULT FTS5, WORKBENCH ACH & SYSTEM OPS
     // =========================================================================
 
-    pub(super) fn toggle_language(st: &mut AppState) {
+    pub fn toggle_language(st: &mut AppState) {
         let next = st.ui_lang.toggle();
         st.set_ui_lang(next);
         let _ = st.save_session();
@@ -2193,7 +2304,7 @@ impl App {
         .to_string();
     }
 
-    pub(super) fn toggle_nav_rail(st: &mut AppState) {
+    pub fn toggle_nav_rail(st: &mut AppState) {
         st.nav_rail_mode = (st.nav_rail_mode + 1) % 3;
         let lbl = match st.nav_rail_mode {
             0 => "Genis (Otomatik)",
@@ -2203,7 +2314,7 @@ impl App {
         st.live_status = format!("SOL NAVIGASYON RAYI: {}", lbl);
     }
 
-    pub(super) fn open_vault_search(&self, st: &mut AppState) {
+    pub fn open_vault_search(&self, st: &mut AppState) {
         st.vault_search_active = !st.vault_search_active;
         if st.vault_search_active {
             st.vault_search_selected = 0;
@@ -2211,7 +2322,7 @@ impl App {
         }
     }
 
-    pub(super) fn run_vault_fts_search(&self, st: &mut AppState) {
+    pub fn run_vault_fts_search(&self, st: &mut AppState) {
         st.vault_search_results.clear();
         let Some(ref vault) = self.vault else {
             return;
@@ -2234,7 +2345,7 @@ impl App {
         st.vault_search_selected = 0;
     }
 
-    pub(super) fn select_vault_hit(st: &mut AppState, idx: usize) {
+    pub fn select_vault_hit(st: &mut AppState, idx: usize) {
         let Some(hit) = st.vault_search_results.get(idx).cloned() else {
             return;
         };
@@ -2268,7 +2379,7 @@ impl App {
         );
     }
 
-    pub(super) fn persist_active_ach_case(&self, st: &AppState) {
+    pub fn persist_active_ach_case(&self, st: &AppState) {
         if let (Some(ref vault), Some(case)) = (&self.vault, st.ach_cases.get(st.active_ach_case_idx)) {
             if let Ok(js) = serde_json::to_string(case) {
                 vault.save_case_json(case.id.clone(), case.title.clone(), js);
@@ -2276,7 +2387,7 @@ impl App {
         }
     }
 
-    pub(super) fn workbench_new_case(&self, st: &mut AppState) {
+    pub fn workbench_new_case(&self, st: &mut AppState) {
         let next_num = st.ach_cases.len() + 1;
         let id = format!("CASE-{:03}", next_num);
         let title = format!(
@@ -2296,7 +2407,7 @@ impl App {
         st.live_status = format!("YENI VAKA OLUSTURULDU: {} — {}", id, title);
     }
 
-    pub(super) fn workbench_toggle_ach_cell(&self, st: &mut AppState, row: usize, col: usize) {
+    pub fn workbench_toggle_ach_cell(&self, st: &mut AppState, row: usize, col: usize) {
         if let Some(case) = st.ach_cases.get_mut(st.active_ach_case_idx) {
             if row < case.evidence.len() && col < case.hypotheses.len() {
                 st.ach_cursor_row = row;
@@ -2311,7 +2422,7 @@ impl App {
         }
     }
 
-    pub(super) fn workbench_cycle_admiralty(&self, st: &mut AppState, is_source: bool) {
+    pub fn workbench_cycle_admiralty(&self, st: &mut AppState, is_source: bool) {
         let row = st.ach_cursor_row;
         if let Some(case) = st.ach_cases.get_mut(st.active_ach_case_idx) {
             if let Some(ev) = case.evidence.get_mut(row) {
@@ -2328,7 +2439,7 @@ impl App {
         }
     }
 
-    pub(super) fn workbench_export_icd203(&self, st: &mut AppState) {
+    pub fn workbench_export_icd203(&self, st: &mut AppState) {
         self.persist_active_ach_case(st);
         if let Some(case) = st.ach_cases.get(st.active_ach_case_idx) {
             match case.export_icd203_to_dir(std::path::Path::new("reports")) {
@@ -2342,14 +2453,14 @@ impl App {
         }
     }
 
-    pub(super) fn system_ops_selected_feed_name(st: &AppState) -> Option<String> {
+    pub fn system_ops_selected_feed_name(st: &AppState) -> Option<String> {
         let mut names: Vec<String> = st.feed_health.keys().cloned().collect();
         names.sort();
         let idx = st.system_ops_scroll.min(names.len().saturating_sub(1));
         names.get(idx).cloned()
     }
 
-    pub(super) fn system_ops_toggle_pause(st: &mut AppState) {
+    pub fn system_ops_toggle_pause(st: &mut AppState) {
         let Some(name) = Self::system_ops_selected_feed_name(st) else {
             return;
         };
@@ -2369,7 +2480,7 @@ impl App {
         }
     }
 
-    pub(super) fn system_ops_refresh_selected(st: &mut AppState) {
+    pub fn system_ops_refresh_selected(st: &mut AppState) {
         let Some(name) = Self::system_ops_selected_feed_name(st) else {
             return;
         };
@@ -2383,7 +2494,7 @@ impl App {
         st.live_status = format!("SENSOR ANLIK YENILEME KUYRUKLANDI: {}", name);
     }
 
-    pub(super) fn system_ops_refresh_all(st: &mut AppState) {
+    pub fn system_ops_refresh_all(st: &mut AppState) {
         let names: Vec<String> = st.feed_health.keys().cloned().collect();
         st.paused_feeds.clear();
         for name in &names {
@@ -2397,7 +2508,7 @@ impl App {
         st.live_status = format!("TUM SENSORLER ({}) SIFIRLANDI VE YENILEME KUYRUKLANDI", names.len());
     }
 
-    pub(super) fn spawn_overpass_scan(&self, st: &mut AppState) {
+    pub fn spawn_overpass_scan(&self, st: &mut AppState) {
         if st.overpass_running {
             return;
         }
@@ -2446,7 +2557,7 @@ impl App {
         });
     }
 
-    pub(super) fn spawn_gleif_lookup(&self, st: &mut AppState) {
+    pub fn spawn_gleif_lookup(&self, st: &mut AppState) {
         if st.gleif_running {
             return;
         }
@@ -2505,7 +2616,7 @@ impl App {
         });
     }
 
-    pub(super) fn spawn_kiwi_df_scan(&self, st: &mut AppState) {
+    pub fn spawn_kiwi_df_scan(&self, st: &mut AppState) {
         if st.df_scan_running {
             return;
         }
@@ -2555,21 +2666,173 @@ impl App {
             lock.total_events_received = lock.total_events_received.wrapping_add(1);
         });
     }
+
+    // =========================================================================
+    // SENTINEL v5: STAC EO AOI SCAN, WEBHOOK TEST, ATAK CoT / GEOJSON EXPORT
+    // =========================================================================
+
+    pub fn spawn_stac_eo_scan(&self, st: &mut AppState, lat: f64, lon: f64) {
+        if !lat.is_finite() || !lon.is_finite() {
+            return;
+        }
+        st.live_status = format!("STAC EO (Sentinel-2 L2A) taraniyor: {:.3}, {:.3}...", lat, lon);
+        let state_arc = Arc::clone(&self.state);
+        tokio::spawn(async move {
+            let t0 = std::time::Instant::now();
+            let client = reqwest::Client::builder()
+                .user_agent("ArgusOSINT/1.0")
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .unwrap_or_default();
+            let res = argus_ingest::stac_eo::fetch_stac_scene_items(
+                &client, lat, lon, 0.75, 45.0, 6,
+            )
+            .await;
+            let mut lock = state_arc.write();
+            match res {
+                Ok(scenes) => {
+                    let count = scenes.len();
+                    lock.stac_scenes = scenes;
+                    lock.record_feed_ok("STAC-EO", t0.elapsed().as_millis() as u64, count);
+                    lock.live_status = format!(
+                        "STAC EO TAMAM: {:.2}N,{:.2}E icin {} Sentinel-2 sahnesi",
+                        lat, lon, count
+                    );
+                }
+                Err(e) => {
+                    lock.record_feed_err("STAC-EO", e.to_string(), t0.elapsed().as_millis() as u64);
+                    lock.live_status = format!("STAC EO HATA: {}", e);
+                }
+            }
+            lock.total_events_received = lock.total_events_received.wrapping_add(1);
+        });
+    }
+
+    pub fn spawn_test_webhook(&self, st: &mut AppState, url_override: Option<String>) {
+        let target_url = url_override
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                st.config
+                    .notifications
+                    .webhook_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                st.config
+                    .notifications
+                    .discord_webhook_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+
+        let Some(url) = target_url else {
+            st.live_status = argus_core::t(
+                "Webhook test hatasi: URL tanimli degil",
+                "Webhook test failed: no URL configured",
+            )
+            .to_string();
+            return;
+        };
+
+        st.live_status = argus_core::t(
+            "Test webhook bildirimi gonderiliyor...",
+            "Sending test webhook notification...",
+        )
+        .to_string();
+        let state_arc = Arc::clone(&self.state);
+        tokio::spawn(async move {
+            argus_ingest::dispatch_webhook_notification(
+                &url,
+                "ARGUS Sentinel v5 Webhook Test",
+                "Operational webhook connectivity check from Sentinel Ops Center.",
+            )
+            .await;
+            let mut lock = state_arc.write();
+            lock.live_status = argus_core::t(
+                "Test webhook bildirimi gonderildi",
+                "Test webhook notification dispatched",
+            )
+            .to_string();
+        });
+    }
+
+    pub fn export_target_cot_xml(
+        st: &mut AppState,
+        target_id: Option<&str>,
+    ) -> Option<std::path::PathBuf> {
+        let track = target_id
+            .and_then(|id| st.targets.iter().find(|t| t.id == id).cloned())
+            .or_else(|| st.inspected_target())?;
+        let xml = argus_core::tak_cot::target_to_cot_xml(&track, 15);
+        let dir = std::path::Path::new("reports");
+        if std::fs::create_dir_all(dir).is_err() {
+            return None;
+        }
+        let stamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+        let slug: String = track
+            .id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(24)
+            .collect();
+        let path = dir.join(format!("cot_{}_{}.cot", slug, stamp));
+        match std::fs::write(&path, xml) {
+            Ok(()) => {
+                st.live_status = format!("ATAK CoT XML DISA AKTARILDI: {}", path.display());
+                Some(path)
+            }
+            Err(e) => {
+                st.live_status = format!("CoT XML HATA: {}", e);
+                None
+            }
+        }
+    }
+
+    pub fn export_targets_geojson_file(st: &mut AppState) -> Option<std::path::PathBuf> {
+        let tracks: Vec<TargetTrack> = st.targets.iter().take(2000).cloned().collect();
+        let gj = argus_core::tak_cot::targets_to_geojson(&tracks);
+        let dir = std::path::Path::new("reports");
+        if std::fs::create_dir_all(dir).is_err() {
+            return None;
+        }
+        let stamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+        let path = dir.join(format!("targets_{}.geojson", stamp));
+        match std::fs::write(&path, gj) {
+            Ok(()) => {
+                st.live_status = format!(
+                    "TARGETS GEOJSON ({} hedef): {}",
+                    tracks.len(),
+                    path.display()
+                );
+                Some(path)
+            }
+            Err(e) => {
+                st.live_status = format!("GEOJSON HATA: {}", e);
+                None
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::command_palette::build_palette_entries;
+    use crate::palette::build_palette_entries;
     use argus_core::config::AppConfig;
 
     #[test]
     fn test_parse_lat_lon_formats() {
-        assert_eq!(App::parse_lat_lon("39.92, 32.85"), Some((39.92, 32.85)));
-        assert_eq!(App::parse_lat_lon("41.0082 28.9784"), Some((41.0082, 28.9784)));
-        assert_eq!(App::parse_lat_lon("-33.86; 151.20"), Some((-33.86, 151.20)));
-        assert_eq!(App::parse_lat_lon("95.0, 20.0"), None);
-        assert_eq!(App::parse_lat_lon("invalid"), None);
+        assert_eq!(ArgusController::parse_lat_lon("39.92, 32.85"), Some((39.92, 32.85)));
+        assert_eq!(ArgusController::parse_lat_lon("41.0082 28.9784"), Some((41.0082, 28.9784)));
+        assert_eq!(ArgusController::parse_lat_lon("-33.86; 151.20"), Some((-33.86, 151.20)));
+        assert_eq!(ArgusController::parse_lat_lon("95.0, 20.0"), None);
+        assert_eq!(ArgusController::parse_lat_lon("invalid"), None);
     }
 
     #[test]
@@ -2580,6 +2843,7 @@ mod tests {
             callsign: "FORTE11".to_string(),
             domain: Domain::Air,
             geo: argus_core::types::GeoPoint::new(43.1, 32.5, Some(16000.0)),
+            alt_geom: None,
             speed_kts: Some(320.0),
             heading_deg: Some(90.0),
             vertical_rate_fpm: None,
@@ -2612,6 +2876,7 @@ mod tests {
             callsign: "FORTE11".to_string(),
             domain: Domain::Air,
             geo: argus_core::types::GeoPoint::new(37.0, 35.4, Some(15000.0)),
+            alt_geom: None,
             speed_kts: Some(320.0),
             heading_deg: Some(90.0),
             vertical_rate_fpm: None,
@@ -2634,7 +2899,7 @@ mod tests {
             target_id: Some("BASE:INC:ae0411".to_string()),
         });
 
-        let sfx = App::handle_alert_click(&mut st, 0, false);
+        let sfx = ArgusController::handle_alert_click(&mut st, 0, false);
         assert!(sfx.is_some());
         assert_eq!(st.selected_target_id.as_deref(), Some("ae0411"));
         assert!((st.map_center_lat - 37.0).abs() < 1e-6);
@@ -2651,16 +2916,16 @@ mod tests {
         });
         st.selected_domain = 50;
         st.selected_row = 0;
-        App::focus_selected_on_map(&mut st);
+        ArgusController::focus_selected_on_map(&mut st);
         assert!((st.map_center_lat - 38.5).abs() < 1e-6);
         assert!((st.map_center_lon - 26.2).abs() < 1e-6);
     }
 
     #[test]
     fn test_visible_sea_filter_and_ai_dialog_title() {
-        assert!(App::is_ai_dialog_title("GEMINI AI ANALIZ RAPORU (12:00 UTC)"));
-        assert!(App::is_ai_dialog_title("OLLAMA AI ANALIZ RAPORU (12:00 UTC)"));
-        assert!(!App::is_ai_dialog_title("T-DOSSIER: THY1 [4ba123]"));
+        assert!(ArgusController::is_ai_dialog_title("GEMINI AI ANALIZ RAPORU (12:00 UTC)"));
+        assert!(ArgusController::is_ai_dialog_title("OLLAMA AI ANALIZ RAPORU (12:00 UTC)"));
+        assert!(!ArgusController::is_ai_dialog_title("T-DOSSIER: THY1 [4ba123]"));
 
         let mut st = AppState::new(AppConfig::default());
         for (id, cs) in [("2710001", "TCG ANADOLU"), ("2710002", "MV ISTANBUL")] {
@@ -2669,6 +2934,7 @@ mod tests {
                 callsign: cs.to_string(),
                 domain: Domain::Sea,
                 geo: argus_core::types::GeoPoint::new(41.0, 29.0, None),
+                alt_geom: None,
                 speed_kts: Some(12.0),
                 heading_deg: Some(180.0),
                 vertical_rate_fpm: None,
@@ -2686,9 +2952,9 @@ mod tests {
         }
         st.search_query = "istanbul".to_string();
         st.sea_scroll = 0;
-        App::sync_sea_selection(&mut st);
+        ArgusController::sync_sea_selection(&mut st);
         assert_eq!(st.selected_target_id.as_deref(), Some("2710002"));
-        let vis = App::vessel_at_visible(&mut st, 0).expect("filtered vessel");
+        let vis = ArgusController::vessel_at_visible(&mut st, 0).expect("filtered vessel");
         assert_eq!(vis.id, "2710002");
     }
 }

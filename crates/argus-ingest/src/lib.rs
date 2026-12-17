@@ -3,11 +3,14 @@ pub mod aircraft_photo;
 pub mod airspace_warnings;
 pub mod aisstream;
 pub mod aprs_ogn;
+pub mod cctv;
 pub mod celestrak;
+pub mod chain_intel;
 pub mod cisa_kev;
 pub mod cyber_pivot;
 pub mod cyclones_wfigs;
 pub mod defcon_osint;
+pub mod digitraffic_ais;
 pub mod eam_sigint;
 pub mod flight_schedule;
 pub mod gemini_intel;
@@ -18,12 +21,15 @@ pub mod hf_prop;
 pub mod ioda_outages;
 pub mod kiwisdr;
 pub mod kiwisdr_df;
+pub mod llm_router;
 pub mod local_sdr_adsb;
+pub mod markets;
 pub mod nasa_firms;
 pub mod news_wire;
 pub mod nga_msi;
 pub mod noaa_space;
 pub mod opensky;
+pub mod ops_bot;
 pub mod overpass_poi;
 pub mod ris_live;
 pub mod safecast_radiation;
@@ -33,12 +39,16 @@ pub mod shodan;
 pub mod sigint_dsp;
 pub mod sondehub;
 pub mod space_ops;
+pub mod stac_eo;
 pub mod subsea_cables;
 pub mod supervisor;
+pub mod telegram_osint;
 pub mod usgs_seismic;
 pub mod war_monitor;
 pub mod weather_owm;
+pub mod wind_marine;
 pub mod world_radio;
+pub mod wspr_prop;
 
 use argus_core::state::AppState;
 use parking_lot::RwLock;
@@ -391,11 +401,12 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
         });
     }
 
-    // 9. NOAA Uzay Havası Görevi
+    // 9. NOAA Uzay Havası Görevi (Kp/X-Ray + D-RAP HF Soğurma + Ovation Aurora)
     {
         let st = Arc::clone(&state);
         tokio::spawn(async move {
             let client = noaa_space::NoaaSpaceClient::new();
+            let mut tick = 0u64;
             loop {
                 let t0 = Instant::now();
                 match client.fetch_space_weather().await {
@@ -408,6 +419,43 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
                         st.write().record_feed_err("NOAA SWPC", format!("{}", e), t0.elapsed().as_millis() as u64);
                     }
                 }
+                if tick.is_multiple_of(5) {
+                    let t1 = Instant::now();
+                    let (drap_res, aurora_res) =
+                        tokio::join!(client.fetch_drap_grid(), client.fetch_ovation_aurora());
+                    let elapsed = t1.elapsed().as_millis() as u64;
+                    let mut total = 0usize;
+                    let mut err_msg: Option<String> = None;
+                    {
+                        let mut lock = st.write();
+                        match drap_res {
+                            Ok(pts) => {
+                                total += pts.len();
+                                lock.drap_grid = pts;
+                            }
+                            Err(e) => err_msg = Some(e.to_string()),
+                        }
+                        match aurora_res {
+                            Ok(pts) => {
+                                total += pts.len();
+                                lock.aurora_points = pts;
+                            }
+                            Err(e) => {
+                                let s = e.to_string();
+                                err_msg = Some(match err_msg {
+                                    Some(prev) => format!("{}; {}", prev, s),
+                                    None => s,
+                                });
+                            }
+                        }
+                        if total > 0 {
+                            lock.record_feed_ok("NOAA D-RAP/Aurora", elapsed, total);
+                        } else if let Some(msg) = err_msg {
+                            lock.record_feed_err("NOAA D-RAP/Aurora", msg, elapsed);
+                        }
+                    }
+                }
+                tick = tick.wrapping_add(1);
                 sleep(Duration::from_secs(60)).await;
             }
         });
@@ -925,7 +973,7 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
         });
     }
 
-    // 26. Faz 3: GNSS Bütünlük Izgarası (adsb.lol NIC/NACp — 0 Anahtar)
+    // 26. Faz 3 & v5: GNSS Bütünlük Izgarası + alt_geom/baro Spoofing Adli Analizi
     {
         let st = Arc::clone(&state);
         tokio::spawn(async move {
@@ -940,11 +988,12 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
                     (lock.station_lat, lock.station_lon)
                 };
                 let t0 = Instant::now();
-                match gnss_grid::fetch_gnss_integrity_grid(&client, clat, clon).await {
-                    Ok(cells) => {
+                match gnss_grid::fetch_gnss_grid_and_telemetry(&client, clat, clon).await {
+                    Ok((cells, telemetry)) => {
                         let cnt = cells.len();
                         let mut lock = st.write();
                         lock.gnss_grid = cells;
+                        gnss_grid::feed_telemetry_to_forensics(&mut lock, &telemetry);
                         lock.record_feed_ok("GNSS Izgara", t0.elapsed().as_millis() as u64, cnt);
                     }
                     Err(e) => {
@@ -1146,6 +1195,386 @@ pub fn start_ingestion_workers(state: Arc<RwLock<AppState>>) {
                     }
                 }
                 supervisor::supervised_sleep(&st, "SatNOGS-TX", Duration::from_secs(1800)).await;
+            }
+        });
+    }
+
+    // 30. SENTINEL v3: Anahtarsız Public Telegram OSINT & Çok Dilli Geoparser (`t.me/s/<ch>`)
+    {
+        let st = Arc::clone(&state);
+        let custom_channels = cfg.osint.telegram_channels.clone();
+        tokio::spawn(async move {
+            let client = telegram_osint::TelegramOsintClient::new();
+            let channels: Vec<String> = if custom_channels.is_empty() {
+                telegram_osint::DEFAULT_TELEGRAM_CHANNELS
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect()
+            } else {
+                custom_channels
+            };
+            loop {
+                if !supervisor::feed_is_ready(&st, "Telegram-OSINT") {
+                    supervisor::supervised_sleep(&st, "Telegram-OSINT", Duration::from_secs(15)).await;
+                    continue;
+                }
+                let t0 = Instant::now();
+                let posts = client.fetch_channels(&channels).await;
+                let n = posts.len();
+                {
+                    let mut lock = st.write();
+                    if n > 0 {
+                        let existing_ids: std::collections::HashSet<String> =
+                            lock.telegram_posts.iter().map(|p| p.id.clone()).collect();
+                        for post in posts.into_iter().rev() {
+                            if !existing_ids.contains(&post.id) {
+                                lock.telegram_posts.push(post);
+                            }
+                        }
+                        lock.record_feed_ok("Telegram-OSINT", t0.elapsed().as_millis() as u64, n);
+                    } else {
+                        lock.record_feed_err(
+                            "Telegram-OSINT",
+                            "No public posts parsed".to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "Telegram-OSINT", Duration::from_secs(300)).await;
+            }
+        });
+    }
+
+    // 31. SENTINEL v3: Sıfır-Anahtar Makro & Piyasa Jeopolitik Radarı (Yahoo Finance v8 + ReliefWeb/WHO + opt FRED)
+    {
+        let st = Arc::clone(&state);
+        let fred_key = cfg.api_keys.fred_key.clone();
+        tokio::spawn(async move {
+            let client = markets::MarketsClient::new();
+            loop {
+                if !supervisor::feed_is_ready(&st, "Macro-Markets") {
+                    supervisor::supervised_sleep(&st, "Macro-Markets", Duration::from_secs(15)).await;
+                    continue;
+                }
+                let t0 = Instant::now();
+                let (quotes, health) = tokio::join!(
+                    client.fetch_all_quotes(fred_key.as_deref()),
+                    client.fetch_humanitarian_alerts(),
+                );
+                let total = quotes.len() + health.len();
+                {
+                    let mut lock = st.write();
+                    if !quotes.is_empty() {
+                        lock.macro_quotes = quotes;
+                    }
+                    if !health.is_empty() {
+                        lock.health_alerts = health;
+                    }
+                    if total > 0 {
+                        lock.record_feed_ok("Macro-Markets", t0.elapsed().as_millis() as u64, total);
+                    } else {
+                        lock.record_feed_err(
+                            "Macro-Markets",
+                            "Yahoo/ReliefWeb empty".to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "Macro-Markets", Duration::from_secs(300)).await;
+            }
+        });
+    }
+
+    // 32. SENTINEL v3: OFAC SDN Kripto Adres Önbelleği (24 saatlik yerel önbellek)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let t0 = Instant::now();
+            let set = chain_intel::fetch_or_load_ofac_crypto_set().await;
+            let n = set.len();
+            let mut lock = st.write();
+            lock.ofac_crypto_count = n;
+            if n > 0 {
+                lock.record_feed_ok("OFAC-Crypto", t0.elapsed().as_millis() as u64, n);
+            }
+        });
+    }
+
+    // 33. SENTINEL v3: Opsiyonel İki Yönlü Telegram & Discord Ops Botu
+    ops_bot::start_ops_bot_worker(Arc::clone(&state), cfg.notifications.clone());
+
+    // 34. SENTINEL v4: Çok Kıtalı Açık Trafik/Şehir CCTV Kamera Kataloğu (TfL + SG LTA + Digitraffic FI + Austin TX + HK TD, 0-Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            loop {
+                if !supervisor::feed_is_ready(&st, "Public-CCTV") {
+                    supervisor::supervised_sleep(&st, "Public-CCTV", Duration::from_secs(15)).await;
+                    continue;
+                }
+                let t0 = Instant::now();
+                let cams = cctv::fetch_public_cctv_catalog().await;
+                let n = cams.len();
+                {
+                    let mut lock = st.write();
+                    if n > 0 {
+                        lock.cctv_cameras = cams;
+                        lock.record_feed_ok("Public-CCTV", t0.elapsed().as_millis() as u64, n);
+                    } else {
+                        lock.record_feed_err(
+                            "Public-CCTV",
+                            "No public CCTV cameras returned".to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "Public-CCTV", Duration::from_secs(300)).await;
+            }
+        });
+    }
+
+    // 35. SENTINEL v5: Element84 STAC Sentinel-2 L2A EO Sahne & Önizleme Tarayıcısı (0-Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .user_agent("ArgusOSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                if !supervisor::feed_is_ready(&st, "STAC EO") {
+                    supervisor::supervised_sleep(&st, "STAC EO", Duration::from_secs(15)).await;
+                    continue;
+                }
+                let (m_lat, m_lon) = {
+                    let mut lock = st.write();
+                    lock.refresh_requested_feeds.remove("STAC EO");
+                    (lock.map_center_lat, lock.map_center_lon)
+                };
+                let t0 = Instant::now();
+                match stac_eo::fetch_stac_scene_items(&client, m_lat, m_lon, 0.75, 45.0, 8).await {
+                    Ok(scenes) => {
+                        let cnt = scenes.len();
+                        let mut lock = st.write();
+                        lock.stac_scenes = scenes;
+                        lock.record_feed_ok("STAC EO", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "STAC EO",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "STAC EO", Duration::from_secs(900)).await;
+            }
+        });
+    }
+
+    // 36. SENTINEL v5: Finlandiya Digitraffic Marine AIS (Baltık & Finlandiya Körfezi, 0-Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .user_agent("ArgusOSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                if !supervisor::feed_is_ready(&st, "Digitraffic AIS") {
+                    supervisor::supervised_sleep(&st, "Digitraffic AIS", Duration::from_secs(15))
+                        .await;
+                    continue;
+                }
+                {
+                    st.write().refresh_requested_feeds.remove("Digitraffic AIS");
+                }
+                let t0 = Instant::now();
+                match digitraffic_ais::fetch_digitraffic_ais_tracks(
+                    &client,
+                    digitraffic_ais::DEFAULT_DIGITRAFFIC_MAX_VESSELS,
+                )
+                .await
+                {
+                    Ok(tracks) => {
+                        let cnt = tracks.len();
+                        let mut lock = st.write();
+                        lock.upsert_targets_batch(tracks);
+                        lock.prune_stale_targets(900);
+                        lock.record_feed_ok("Digitraffic AIS", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "Digitraffic AIS",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "Digitraffic AIS", Duration::from_secs(45)).await;
+            }
+        });
+    }
+
+    // 37. SENTINEL v5: WSPR.Live Küresel HF Yayılım Noktaları (0-Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .user_agent("ArgusOSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                if !supervisor::feed_is_ready(&st, "WSPR.Live") {
+                    supervisor::supervised_sleep(&st, "WSPR.Live", Duration::from_secs(15)).await;
+                    continue;
+                }
+                {
+                    st.write().refresh_requested_feeds.remove("WSPR.Live");
+                }
+                let t0 = Instant::now();
+                match wspr_prop::fetch_wspr_spots(&client, 15, wspr_prop::DEFAULT_WSPR_LIMIT).await
+                {
+                    Ok(spots) => {
+                        let cnt = spots.len();
+                        let mut lock = st.write();
+                        lock.wspr_spots = spots;
+                        lock.record_feed_ok("WSPR.Live", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "WSPR.Live",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "WSPR.Live", Duration::from_secs(180)).await;
+            }
+        });
+    }
+
+    // 38. SENTINEL v5: Open-Meteo Yüzey/Jetstream Rüzgar, Deniz Akıntısı & RainViewer Radar (0-Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(14))
+                .user_agent("ArgusOSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                if !supervisor::feed_is_ready(&st, "Open-Meteo Wind/Marine") {
+                    supervisor::supervised_sleep(
+                        &st,
+                        "Open-Meteo Wind/Marine",
+                        Duration::from_secs(15),
+                    )
+                    .await;
+                    continue;
+                }
+                let (m_lat, m_lon) = {
+                    let mut lock = st.write();
+                    lock.refresh_requested_feeds.remove("Open-Meteo Wind/Marine");
+                    lock.refresh_requested_feeds.remove("RainViewer");
+                    (lock.map_center_lat, lock.map_center_lon)
+                };
+                let t0 = Instant::now();
+                let (wind_res, marine_res, rv_res) = tokio::join!(
+                    wind_marine::fetch_open_meteo_wind(&client, m_lat, m_lon),
+                    wind_marine::fetch_open_meteo_marine(&client, m_lat, m_lon),
+                    wind_marine::fetch_rainviewer_frames(&client),
+                );
+                let elapsed = t0.elapsed().as_millis() as u64;
+                let mut wm_total = 0usize;
+                let mut wm_err: Option<String> = None;
+                {
+                    let mut lock = st.write();
+                    match wind_res {
+                        Ok(w) => {
+                            wm_total += w.len();
+                            lock.wind_grid = w;
+                        }
+                        Err(e) => wm_err = Some(e.to_string()),
+                    }
+                    match marine_res {
+                        Ok(m) => {
+                            wm_total += m.len();
+                            lock.marine_grid = m;
+                        }
+                        Err(e) => {
+                            let s = e.to_string();
+                            wm_err = Some(match wm_err {
+                                Some(prev) => format!("{}; {}", prev, s),
+                                None => s,
+                            });
+                        }
+                    }
+                    if wm_total > 0 {
+                        lock.record_feed_ok("Open-Meteo Wind/Marine", elapsed, wm_total);
+                    } else if let Some(msg) = wm_err {
+                        lock.record_feed_err("Open-Meteo Wind/Marine", msg, elapsed);
+                    }
+
+                    match rv_res {
+                        Ok(frames) => {
+                            let cnt = frames.len();
+                            lock.rainviewer_frames = frames;
+                            lock.record_feed_ok("RainViewer", elapsed, cnt);
+                        }
+                        Err(e) => {
+                            lock.record_feed_err("RainViewer", e.to_string(), elapsed);
+                        }
+                    }
+                }
+                supervisor::supervised_sleep(
+                    &st,
+                    "Open-Meteo Wind/Marine",
+                    Duration::from_secs(600),
+                )
+                .await;
+            }
+        });
+    }
+
+    // 39. SENTINEL v5: abuse.ch FeodoTracker Önerilen C2 IP Kara Listesi & Ontoloji Zenginleştirme (0-Anahtar)
+    {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .user_agent("ArgusOSINT/1.0")
+                .build()
+                .unwrap_or_default();
+            loop {
+                if !supervisor::feed_is_ready(&st, "FeodoTracker") {
+                    supervisor::supervised_sleep(&st, "FeodoTracker", Duration::from_secs(15)).await;
+                    continue;
+                }
+                {
+                    st.write().refresh_requested_feeds.remove("FeodoTracker");
+                }
+                let t0 = Instant::now();
+                match cyber_pivot::fetch_feodotracker_c2_nodes(&client, 200).await {
+                    Ok((nodes, entries)) => {
+                        let cnt = nodes.len();
+                        let mut lock = st.write();
+                        lock.feodo_c2s = nodes;
+                        cyber_pivot::inject_feodo_c2_into_ontology(&mut lock.ontology, &entries, 80);
+                        lock.record_feed_ok("FeodoTracker", t0.elapsed().as_millis() as u64, cnt);
+                    }
+                    Err(e) => {
+                        st.write().record_feed_err(
+                            "FeodoTracker",
+                            e.to_string(),
+                            t0.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+                supervisor::supervised_sleep(&st, "FeodoTracker", Duration::from_secs(1800)).await;
             }
         });
     }

@@ -1,9 +1,9 @@
-use super::App;
+use crate::bootstrap::ArgusController;
 use argus_core::state::AppState;
 use argus_core::types::{Domain, FeedStatus, TargetTrack};
 
-impl App {
-    pub(super) fn open_feed_health_dialog(st: &mut AppState) {
+impl ArgusController {
+    pub fn open_feed_health_dialog(st: &mut AppState) {
         let (ok_cnt, active_cnt) = st.feed_health_counts();
         let mut lines = vec![
             format!(
@@ -55,7 +55,7 @@ impl App {
         st.open_dialog("SENSOR & API SAGLIK MATRISI", lines);
     }
 
-    pub(super) fn open_defcon_dialog(st: &mut AppState) {
+    pub fn open_defcon_dialog(st: &mut AppState) {
         if let Some(d) = &st.defcon_status {
             let mut lines = vec![
                 format!("=== KURESEL OSINT DEFCON SEVIYESI: DEFCON {} ===", d.overall_level),
@@ -85,7 +85,7 @@ impl App {
     }
 
 
-    pub(super) fn open_air_target_dossier(st: &mut AppState, t: &TargetTrack) {
+    pub fn open_air_target_dossier(st: &mut AppState, t: &TargetTrack) {
         st.selected_target_id = Some(t.id.clone());
         let alt_m = t.geo.alt_m.unwrap_or(0.0);
         let alt_ft = alt_m * 3.28084;
@@ -119,7 +119,7 @@ impl App {
         st.dialog_aircraft_icao = Some(t.id.clone());
     }
 
-    pub(super) fn open_sea_target_dossier(st: &mut AppState, t: &TargetTrack) {
+    pub fn open_sea_target_dossier(st: &mut AppState, t: &TargetTrack) {
         st.selected_target_id = Some(t.id.clone());
         let spd = t.speed_kts.unwrap_or(0.0);
         st.open_dialog(
@@ -144,7 +144,7 @@ impl App {
     }
 
     /// Derin, teknik ve GitHub-star seviyesinde çok bölümlü istihbarat dosyası açar
-    pub(super) fn open_item_dossier(st: &mut AppState, tile_idx: usize, row_idx: usize) -> bool {
+    pub fn open_item_dossier(st: &mut AppState, tile_idx: usize, row_idx: usize) -> bool {
         // 1. AirTracks Ekranından Tıklanan Uçak (tile_idx == 20)
         if tile_idx == 20 {
             if let Some(t) = st.aircraft_at_sorted(row_idx).cloned() {
@@ -464,7 +464,7 @@ impl App {
     }
 
 
-    pub(super) fn open_help_dialog(st: &mut AppState) {
+    pub fn open_help_dialog(st: &mut AppState) {
         let web_url = crate::web_map::active_url()
             .unwrap_or_else(|| "http://127.0.0.1:8090".to_string());
         if argus_core::is_en() {

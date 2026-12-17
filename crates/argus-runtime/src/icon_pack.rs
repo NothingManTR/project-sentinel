@@ -628,6 +628,7 @@ mod tests {
             callsign: "TEST".to_string(),
             domain: Domain::Air,
             geo: GeoPoint::new(40.0, 29.0, Some(10000.0)),
+            alt_geom: None,
             speed_kts: Some(450.0),
             heading_deg: Some(hdg),
             vertical_rate_fpm: None,

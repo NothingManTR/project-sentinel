@@ -617,6 +617,178 @@ pub fn chronolocate_by_shadow(
     candidates
 }
 
+/// Sentinel v3 (WorldMonitor `verify-claim.ts` esinli): Verilen bir haber/Telegram iddiasını
+/// canlı fiziksel telemetriye (ADS-B, AIS, Termal kümeler, Deprem, ACLED, GNSS, Polymarket)
+/// karşı çapraz doğrulayarak destekleyen/çelişen kanıtları ve önerilen NATO Admiralty notunu üretir.
+pub fn verify_claim(
+    state: &crate::state::AppState,
+    claim: &str,
+    location_hint: Option<&str>,
+    explicit_lat_lon: Option<(f64, f64)>,
+) -> crate::types::ClaimVerificationReport {
+    use crate::geo::haversine_km;
+    use crate::i18n::t;
+
+    let coords = explicit_lat_lon.or_else(|| {
+        location_hint
+            .and_then(|loc| crate::analyst::resolve_keyless_place(state, loc))
+            .map(|(la, lo, _, _)| (la, lo))
+    });
+
+    let mut supporting = Vec::new();
+    let mut conflicting = Vec::new();
+    let claim_low = claim.to_lowercase();
+
+    if let Some((clat, clon)) = coords {
+        let radius_km = 220.0;
+
+        let mil_air: Vec<String> = state
+            .air_targets
+            .iter()
+            .filter(|a| a.is_military && haversine_km(clat, clon, a.geo.lat, a.geo.lon) <= radius_km)
+            .take(4)
+            .map(|a| format!("ADS-B MIL: {}", a.callsign))
+            .collect();
+        if !mil_air.is_empty() {
+            supporting.push(format!("{} ({})", mil_air.join(", "), mil_air.len()));
+        } else if claim_low.contains("airstrike") || claim_low.contains("jet") || claim_low.contains("fighter") || claim_low.contains("uçak") {
+            conflicting.push(t(
+                "220 km yaricapta aktif askeri ADS-B transponderi gorulmedi (kapali olabilir).",
+                "No active military ADS-B transponders within 220 km (may be dark).",
+            ).to_string());
+        }
+
+        let naval_cnt = state
+            .sea_targets
+            .iter()
+            .filter(|s| s.is_military && haversine_km(clat, clon, s.geo.lat, s.geo.lon) <= radius_km)
+            .count();
+        if naval_cnt > 0 {
+            supporting.push(format!("AIS Naval: {} warships within 220 km", naval_cnt));
+        }
+
+        let therm_hits: Vec<String> = state
+            .thermal_clusters
+            .iter()
+            .filter(|tc| haversine_km(clat, clon, tc.lat, tc.lon) <= 120.0)
+            .take(3)
+            .map(|tc| format!("FIRMS {} ({}x, {:.0}MW, {})", tc.id, tc.observation_count, tc.total_frp_mw, tc.context.label()))
+            .collect();
+        if !therm_hits.is_empty() {
+            supporting.push(therm_hits.join(" | "));
+        } else if claim_low.contains("fire") || claim_low.contains("explosion") || claim_low.contains("strike") || claim_low.contains("patlama") || claim_low.contains("yangın") {
+            conflicting.push(t(
+                "120 km icinde NASA FIRMS termal kume tespiti yok (bulut/uydu gecis gecikmesi olabilir).",
+                "No NASA FIRMS thermal cluster within 120 km (possible cloud cover or pass lag).",
+            ).to_string());
+        }
+
+        let eq_hits = state
+            .earthquakes
+            .iter()
+            .filter(|e| haversine_km(clat, clon, e.lat, e.lon) <= 150.0)
+            .count();
+        if eq_hits > 0 {
+            supporting.push(format!("Seismic: {} recent events within 150 km", eq_hits));
+        }
+
+        let acled_hits = state
+            .acled_events
+            .iter()
+            .filter(|e| haversine_km(clat, clon, e.lat, e.lon) <= 150.0)
+            .count();
+        if acled_hits > 0 {
+            supporting.push(format!("ACLED/GDELT: {} kinetic conflict events nearby", acled_hits));
+        }
+
+        let jam_hits = state
+            .gps_jamming_zones
+            .iter()
+            .filter(|(la, lo, _, _)| haversine_km(clat, clon, *la, *lo) <= 250.0)
+            .count();
+        if jam_hits > 0 {
+            supporting.push(format!("GNSS EW: {} jamming zones overlapping sector", jam_hits));
+        }
+    }
+
+    // Bağımsız kaynak eşleşmesi (Telegram + Haber + Polymarket)
+    let keywords: Vec<&str> = claim_low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 5)
+        .take(5)
+        .collect();
+    if !keywords.is_empty() {
+        let news_hits = state
+            .news
+            .iter()
+            .filter(|n| {
+                let nl = n.title.to_lowercase();
+                keywords.iter().any(|k| nl.contains(k))
+            })
+            .count();
+        if news_hits > 0 {
+            supporting.push(format!("Wire News: {} matching agency headlines", news_hits));
+        }
+        let tg_hits = state
+            .telegram_posts
+            .iter()
+            .filter(|p| {
+                let pl = p.text.to_lowercase();
+                keywords.iter().any(|k| pl.contains(k))
+            })
+            .count();
+        if tg_hits >= 2 {
+            supporting.push(format!("Telegram OSINT: {} independent channel posts", tg_hits));
+        }
+        for m in &state.geo_markets {
+            let ml = m.question.to_lowercase();
+            if keywords.iter().any(|k| ml.contains(k)) {
+                supporting.push(format!(
+                    "Polymarket: \"{}\" -> {:.0}% YES",
+                    m.question.chars().take(48).collect::<String>(),
+                    m.yes_prob_pct
+                ));
+                break;
+            }
+        }
+    }
+
+    let (admiralty, verdict) = match (supporting.len(), conflicting.len()) {
+        (s, 0) if s >= 3 => (
+            "A1",
+            t("GUCLU FIZIKSEL DOGRULAMA (Coklu-INT teyitli)", "STRONGLY CORROBORATED (Multi-INT confirmed)"),
+        ),
+        (s, _) if s >= 2 => (
+            "B2",
+            t("KISMEN DOGRULANDI (Ikincil sensor teyidi mevcut)", "CORROBORATED (Secondary sensor support)"),
+        ),
+        (1, 0) => (
+            "C3",
+            t("TEK KAYNAK DESTEKLI (Ek teyit onerilir)", "SINGLE-SOURCE SUPPORT (Needs corroboration)"),
+        ),
+        (0, c) if c > 0 => (
+            "D5",
+            t("FIZIKSEL TELEMETRIYLE CELISIYOR / TEYITSIZ", "UNCORROBORATED / CONFLICTS WITH TELEMETRY"),
+        ),
+        _ => (
+            "F6",
+            t("DOGRULANAMADI (Yetersiz telemetri / konum verisi)", "CANNOT BE JUDGED (Insufficient telemetry)"),
+        ),
+    };
+
+    crate::types::ClaimVerificationReport {
+        claim: claim.to_string(),
+        location_hint: location_hint.map(String::from),
+        lat: coords.map(|c| c.0),
+        lon: coords.map(|c| c.1),
+        supporting_evidence: supporting,
+        conflicting_evidence: conflicting,
+        suggested_admiralty: admiralty.to_string(),
+        verdict: verdict.to_string(),
+        checked_at: Utc::now(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +834,45 @@ mod tests {
         let matches = chronolocate_by_shadow(41.0082, 28.9784, date, 10.0, 10.0 * ratio, None);
         assert!(!matches.is_empty());
         assert!(matches[0].error_pct < 5.0);
+    }
+
+    #[test]
+    fn test_verify_claim_multi_int_corroboration() {
+        let mut st = crate::state::AppState::new(crate::config::AppConfig::default());
+        st.thermal_clusters.push(crate::thermal_escalation::ThermalEscalationCluster {
+            id: "THM-001".into(),
+            region_label: "Sevastopol".into(),
+            lat: 44.61,
+            lon: 33.52,
+            observation_count: 5,
+            max_brightness: 380.0,
+            avg_brightness: 365.0,
+            total_frp_mw: 420.0,
+            night_detection_share: 1.0,
+            z_score: 2.9,
+            status: crate::thermal_escalation::ThermalStatus::Spike,
+            context: crate::thermal_escalation::ThermalContext::ConflictAdjacent,
+            nearby_assets: vec![],
+            strategic_high: true,
+        });
+        st.gps_jamming_zones.push((44.6, 33.5, 80.0, "Black Sea EW".into()));
+        st.news.push(crate::types::OsintNews {
+            id: "n1".into(),
+            title: "Explosions reported near Sevastopol naval facility".into(),
+            source: "Reuters".into(),
+            published: Utc::now(),
+            category: "Conflict".into(),
+            severity: crate::types::ThreatSeverity::Critical,
+            link: String::new(),
+        });
+
+        let rep = verify_claim(
+            &st,
+            "Explosions and fire reported at Sevastopol port",
+            Some("Sevastopol"),
+            Some((44.61, 33.52)),
+        );
+        assert_eq!(rep.suggested_admiralty, "A1");
+        assert!(rep.supporting_evidence.len() >= 3);
     }
 }

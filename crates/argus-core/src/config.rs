@@ -36,6 +36,8 @@ pub struct ApiKeysConfig {
     pub openweather_key: Option<String>,
     pub flightaware_key: Option<String>,
     pub local_adsb_url: Option<String>,
+    /// Optional free FRED API key for macro yield curve & HY credit spread
+    pub fred_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -69,6 +71,12 @@ pub struct NotificationsConfig {
     pub desktop_enabled: bool,
     pub webhook_url: Option<String>,
     pub cooldown_secs: u64,
+    /// Sentinel v3: Optional Discord rich-embed webhook URL
+    pub discord_webhook_url: Option<String>,
+    /// Sentinel v3: Optional 2-way Telegram Ops Bot token (@BotFather)
+    pub telegram_bot_token: Option<String>,
+    /// Sentinel v3: Authorized Telegram chat_id (whitelist gate for inbound commands!)
+    pub telegram_chat_id: Option<String>,
 }
 
 impl Default for NotificationsConfig {
@@ -77,8 +85,28 @@ impl Default for NotificationsConfig {
             desktop_enabled: true,
             webhook_url: None,
             cooldown_secs: 300,
+            discord_webhook_url: None,
+            telegram_bot_token: None,
+            telegram_chat_id: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LlmConfig {
+    /// "gemini" | "ollama" | "openai" | "anthropic" | "openrouter" | "groq" | "deepseek" | "mistral"
+    pub provider: Option<String>,
+    pub api_key: Option<String>,
+    pub model: Option<String>,
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OsintConfig {
+    /// Custom keyless public Telegram channels (without @); defaults used if empty
+    pub telegram_channels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -101,8 +129,14 @@ pub struct AppConfig {
     #[serde(default)]
     pub notifications: NotificationsConfig,
     #[serde(default)]
+    pub llm: LlmConfig,
+    #[serde(default)]
+    pub osint: OsintConfig,
+    #[serde(default)]
     pub ui: UiConfig,
 }
+
+pub type ArgusConfig = AppConfig;
 
 fn sanitize_opt_string(slot: &mut Option<String>) {
     if let Some(raw) = slot.take() {
@@ -155,6 +189,51 @@ impl AppConfig {
         cfg
     }
 
+    pub fn default_save_path() -> PathBuf {
+        let local = PathBuf::from("config.toml");
+        if local.exists() {
+            return local;
+        }
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            let trimmed = xdg.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed)
+                    .join("argus-osint")
+                    .join("config.toml");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let trimmed = home.trim();
+            if !trimmed.is_empty() {
+                return PathBuf::from(trimmed)
+                    .join(".config")
+                    .join("argus-osint")
+                    .join("config.toml");
+            }
+        }
+        local
+    }
+
+    pub fn save_to<P: AsRef<Path>>(&self, path: P) -> anyhow::Result<()> {
+        let p = path.as_ref();
+        if let Some(parent) = p.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let mut clean = self.clone();
+        clean.sanitize();
+        let raw = toml::to_string_pretty(&clean)?;
+        std::fs::write(p, raw)?;
+        Ok(())
+    }
+
+    pub fn save(&self) -> anyhow::Result<PathBuf> {
+        let path = Self::default_save_path();
+        self.save_to(&path)?;
+        Ok(path)
+    }
+
     pub fn sanitize(&mut self) {
         let def_station = StationConfig::default();
         if !self.station.default_lat.is_finite()
@@ -185,11 +264,19 @@ impl AppConfig {
         sanitize_opt_string(&mut self.api_keys.openweather_key);
         sanitize_opt_string(&mut self.api_keys.flightaware_key);
         sanitize_opt_string(&mut self.api_keys.local_adsb_url);
+        sanitize_opt_string(&mut self.api_keys.fred_key);
         sanitize_opt_string(&mut self.acled.email);
         sanitize_opt_string(&mut self.acled.password);
         sanitize_opt_string(&mut self.acled.token_url);
         sanitize_opt_string(&mut self.acled.api_url);
         sanitize_opt_string(&mut self.notifications.webhook_url);
+        sanitize_opt_string(&mut self.notifications.discord_webhook_url);
+        sanitize_opt_string(&mut self.notifications.telegram_bot_token);
+        sanitize_opt_string(&mut self.notifications.telegram_chat_id);
+        sanitize_opt_string(&mut self.llm.provider);
+        sanitize_opt_string(&mut self.llm.api_key);
+        sanitize_opt_string(&mut self.llm.model);
+        sanitize_opt_string(&mut self.llm.base_url);
         sanitize_opt_string(&mut self.ui.language);
     }
 
@@ -245,6 +332,38 @@ impl AppConfig {
         }
         if let Some(val) = non_empty_env("ARGUS_OLLAMA_MODEL") {
             self.api_keys.ollama_model = Some(val);
+        }
+        if let Some(val) =
+            non_empty_env("ARGUS_FRED_KEY").or_else(|| non_empty_env("FRED_API_KEY"))
+        {
+            self.api_keys.fred_key = Some(val);
+        }
+        if let Some(val) =
+            non_empty_env("ARGUS_DISCORD_WEBHOOK").or_else(|| non_empty_env("DISCORD_WEBHOOK_URL"))
+        {
+            self.notifications.discord_webhook_url = Some(val);
+        }
+        if let Some(val) =
+            non_empty_env("ARGUS_TELEGRAM_BOT_TOKEN").or_else(|| non_empty_env("TELEGRAM_BOT_TOKEN"))
+        {
+            self.notifications.telegram_bot_token = Some(val);
+        }
+        if let Some(val) =
+            non_empty_env("ARGUS_TELEGRAM_CHAT_ID").or_else(|| non_empty_env("TELEGRAM_CHAT_ID"))
+        {
+            self.notifications.telegram_chat_id = Some(val);
+        }
+        if let Some(val) = non_empty_env("ARGUS_LLM_PROVIDER").or_else(|| non_empty_env("LLM_PROVIDER")) {
+            self.llm.provider = Some(val);
+        }
+        if let Some(val) = non_empty_env("ARGUS_LLM_API_KEY").or_else(|| non_empty_env("LLM_API_KEY")) {
+            self.llm.api_key = Some(val);
+        }
+        if let Some(val) = non_empty_env("ARGUS_LLM_MODEL") {
+            self.llm.model = Some(val);
+        }
+        if let Some(val) = non_empty_env("ARGUS_LLM_BASE_URL") {
+            self.llm.base_url = Some(val);
         }
     }
 }

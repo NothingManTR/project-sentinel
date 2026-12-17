@@ -1,10 +1,10 @@
 use argus_core::state::SdrAudioQueue;
-use rodio::{source::SineWave, OutputStream, Sink, Source};
+use rodio::{source::SineWave, OutputStream, OutputStreamHandle, Sink, Source};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy)]
 pub enum SoundEffect {
@@ -121,16 +121,24 @@ impl AudioManager {
         let _ = thread::Builder::new()
             .name("argus-audio".to_string())
             .spawn(move || {
-                let stream_res = OutputStream::try_default();
-                let (_stream, stream_handle) = match stream_res {
-                    Ok((s, h)) => (Some(s), Some(h)),
-                    Err(_) => (None, None),
-                };
+                // Lazily open ALSA/PipeWire output stream only when audio is actively played.
+                // Holding an idle ALSA stream open triggers `alsa::poll() returned POLLERR` on suspend/sink switches.
+                let mut stream_pair: Option<(OutputStream, OutputStreamHandle)> = None;
+                let mut last_audio_activity = Instant::now();
 
                 let mut muted = initial_muted;
                 let mut radio_playing = false;
                 let mut radio_sink: Option<Sink> = None;
                 let mut world_radio_child: Option<std::process::Child> = None;
+
+                let ensure_stream = |pair: &mut Option<(OutputStream, OutputStreamHandle)>| -> bool {
+                    if pair.is_none() {
+                        if let Ok((s, h)) = OutputStream::try_default() {
+                            *pair = Some((s, h));
+                        }
+                    }
+                    pair.is_some()
+                };
 
                 let stop_world_radio = |child: &mut Option<std::process::Child>| {
                     if let Some(mut c) = child.take() {
@@ -142,21 +150,34 @@ impl AudioManager {
                 loop {
                     let any_audio = radio_playing || world_radio_child.is_some();
                     if any_audio && !muted {
-                        if let Some(handle) = &stream_handle {
-                            if radio_sink.is_none() {
-                                if let Ok(sink) = Sink::try_new(handle) {
-                                    sink.set_volume(vol);
-                                    sink.append(KiwiContinuousSource::new(Arc::clone(
-                                        &sdr_audio_queue,
-                                    )));
-                                    sink.play();
-                                    radio_sink = Some(sink);
+                        last_audio_activity = Instant::now();
+                        if radio_sink.is_none() && ensure_stream(&mut stream_pair) {
+                            if let Some((_, ref handle)) = stream_pair {
+                                match Sink::try_new(handle) {
+                                    Ok(sink) => {
+                                        sink.set_volume(vol);
+                                        sink.append(KiwiContinuousSource::new(Arc::clone(
+                                            &sdr_audio_queue,
+                                        )));
+                                        sink.play();
+                                        radio_sink = Some(sink);
+                                    }
+                                    Err(_) => {
+                                        // Drop broken stream so next tick can re-open cleanly
+                                        stream_pair = None;
+                                    }
                                 }
                             }
                         }
                     } else {
                         if let Some(sink) = radio_sink.take() {
                             sink.stop();
+                        }
+                        if muted
+                            || (stream_pair.is_some()
+                                && last_audio_activity.elapsed() >= Duration::from_secs(3))
+                        {
+                            stream_pair = None;
                         }
                         let mut q = sdr_audio_queue.lock();
                         if !q.is_empty() {
@@ -175,10 +196,17 @@ impl AudioManager {
                             if let Some(sink) = radio_sink.take() {
                                 sink.stop();
                             }
+                            drop(stream_pair.take());
                             break;
                         }
                         Ok(AudioMessage::SetMuted(m)) => {
                             muted = m;
+                            if muted {
+                                if let Some(sink) = radio_sink.take() {
+                                    sink.stop();
+                                }
+                                stream_pair = None;
+                            }
                         }
                         Ok(AudioMessage::SetRadioPlaying(playing)) => {
                             radio_playing = playing;
@@ -247,40 +275,46 @@ impl AudioManager {
                             if muted || vol <= 0.001 {
                                 continue;
                             }
-                            if let Some(handle) = &stream_handle {
-                                let gain = (vol * 2.0).clamp(0.0, 2.0);
-                                match effect {
-                                    SoundEffect::Click => {
-                                        if let Ok(sink) = Sink::try_new(handle) {
-                                            let s = SineWave::new(880.0)
-                                                .take_duration(Duration::from_millis(12))
-                                                .amplify(0.03 * gain);
-                                            sink.append(s);
+                            if ensure_stream(&mut stream_pair) {
+                                last_audio_activity = Instant::now();
+                                let mut stream_failed = false;
+                                if let Some((_, ref handle)) = stream_pair {
+                                    let gain = (vol * 2.0).clamp(0.0, 2.0);
+                                    match Sink::try_new(handle) {
+                                        Ok(sink) => {
+                                            match effect {
+                                                SoundEffect::Click => {
+                                                    let s = SineWave::new(880.0)
+                                                        .take_duration(Duration::from_millis(12))
+                                                        .amplify(0.03 * gain);
+                                                    sink.append(s);
+                                                }
+                                                SoundEffect::Blip => {
+                                                    let s = SineWave::new(1320.0)
+                                                        .take_duration(Duration::from_millis(25))
+                                                        .amplify(0.04 * gain);
+                                                    sink.append(s);
+                                                }
+                                                SoundEffect::Alert => {
+                                                    let s1 = SineWave::new(900.0)
+                                                        .take_duration(Duration::from_millis(50))
+                                                        .amplify(0.06 * gain);
+                                                    let s2 = SineWave::new(1200.0)
+                                                        .take_duration(Duration::from_millis(70))
+                                                        .amplify(0.06 * gain);
+                                                    sink.append(s1);
+                                                    sink.append(s2);
+                                                }
+                                            }
                                             sink.detach();
                                         }
-                                    }
-                                    SoundEffect::Blip => {
-                                        if let Ok(sink) = Sink::try_new(handle) {
-                                            let s = SineWave::new(1320.0)
-                                                .take_duration(Duration::from_millis(25))
-                                                .amplify(0.04 * gain);
-                                            sink.append(s);
-                                            sink.detach();
+                                        Err(_) => {
+                                            stream_failed = true;
                                         }
                                     }
-                                    SoundEffect::Alert => {
-                                        if let Ok(sink) = Sink::try_new(handle) {
-                                            let s1 = SineWave::new(900.0)
-                                                .take_duration(Duration::from_millis(50))
-                                                .amplify(0.06 * gain);
-                                            let s2 = SineWave::new(1200.0)
-                                                .take_duration(Duration::from_millis(70))
-                                                .amplify(0.06 * gain);
-                                            sink.append(s1);
-                                            sink.append(s2);
-                                            sink.detach();
-                                        }
-                                    }
+                                }
+                                if stream_failed {
+                                    stream_pair = None;
                                 }
                             }
                         }

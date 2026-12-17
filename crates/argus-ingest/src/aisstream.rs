@@ -272,6 +272,7 @@ fn parse_ais_value(
         callsign: name,
         domain: Domain::Sea,
         geo: GeoPoint::new(lat, lon, Some(0.0)),
+        alt_geom: None,
         speed_kts: sog,
         heading_deg: cog,
         vertical_rate_fpm: None,

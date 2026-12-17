@@ -250,6 +250,22 @@ pub fn render_system_ops_view(frame: &mut Frame, area: Rect, state: &mut AppStat
     );
 
     let mut pol_lines = Vec::new();
+    pol_lines.push(Line::from(Span::styled(
+        format!(
+            "BOT: {} │ CONV: {} │ THM-CLUSTERS: {} │ OFAC-CRYPTO: {}",
+            state.ops_bot_status,
+            state.convergence_cards.len(),
+            state.thermal_clusters.len(),
+            state.ofac_crypto_count
+        ),
+        Style::default().fg(TELETEXT_CYAN).add_modifier(Modifier::BOLD),
+    )));
+    for ta in state.pol_state.active_temporal_anomalies.iter().take(2) {
+        pol_lines.push(Line::from(Span::styled(
+            format!("▲ [{}] {}", ta.severity.as_str(), ta.message),
+            Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD),
+        )));
+    }
     for (code, name, cnt, mean, z) in state.pol_state.active_surges.iter().take(2) {
         pol_lines.push(Line::from(Span::styled(
             format!(
@@ -264,7 +280,7 @@ pub fn render_system_ops_view(frame: &mut Frame, area: Rect, state: &mut AppStat
             Style::default().fg(TELETEXT_RED).add_modifier(Modifier::BOLD),
         )));
     }
-    for cp in state.pol_state.active_cotravelers.iter().take(3) {
+    for cp in state.pol_state.active_cotravelers.iter().take(2) {
         pol_lines.push(Line::from(Span::styled(
             format!(
                 "▸ {}: {} <-> {} ({:.1}km | {}x)",
@@ -277,19 +293,23 @@ pub fn render_system_ops_view(frame: &mut Frame, area: Rect, state: &mut AppStat
             Style::default().fg(TELETEXT_YELLOW),
         )));
     }
-    if pol_lines.is_empty() {
+    if pol_lines.len() == 1 {
         pol_lines.push(Line::from(Span::styled(
             format!(
-                "{}: {} │ {}",
-                t("Ogrenilen saatlik us profili", "Learned hourly base baselines"),
+                "{}: {} │ {}: {}",
+                t("Saatlik us profili", "Hourly base baselines"),
                 state.pol_state.base_hourly.len(),
-                t("Aktif anomali yok", "No active anomalies")
+                t("6-Akis profili", "6-Stream baselines"),
+                state.pol_state.stream_baselines.len()
             ),
             Style::default().fg(FG_MUTED),
         )));
     }
     frame.render_widget(
-        Paragraph::new(pol_lines).block(card_block("PATTERN-OF-LIFE (PoL) & CO-TRAVELER", false)),
+        Paragraph::new(pol_lines).block(card_block(
+            "SENTINEL v3 // PoL, 6-STREAM Z-SCORE & OPS BRIDGE",
+            false,
+        )),
         bot[1],
     );
 }
