@@ -64,40 +64,30 @@
 
 ### Masaüstü İş İstasyonu (`argus-gui`) Galerisi
 
-#### 1. Tam Ekran 2D Taktik Harita & 21 Katmanlı Kontrol Çekmecesi (`F1` / `F2`)
-> Donanım hızlandırmalı `Esri Karanlık` / `OSM Karanlık` / `Uydu` harita motoru üzerinde **DEM Kabartma (Hillshade)**, **Solar Terminatör** gündüz/gece gölgesi, **GNSS Bütünlük Izgarası** (`NIC/NACp` EW karıştırma halkaları), **WSPR HF yayılım yayları**, **Denizaltı fiber kabloları**, askeri üs & cephe hatları ve sol tarafta açılıp kapanabilen **21 katmanlı filtre çekmecesi**. Üst Gotham HUD çubuğu canlı hava/deniz/uyarı/DEFCON sayaçlarını, `Ctrl+K` hızlı komut aramasını ve canlı `Grafik/Graphite` / `NVG` / `FLIR` / `CRT` / `Noir` / `Omarchy` optik geçişini sunar.
+#### 1. Tam Ekran 2D Taktik Harita, 21 Katmanlı Çekmece & Varlık Denetçisi (`F1` / `F2` + `Ctrl+I`)
+> Donanım hızlandırmalı `Esri Karanlık` / `OSM Karanlık` / `Uydu` harita motoru üzerinde **DEM Kabartma (Hillshade)**, **GNSS Bütünlük Izgarası** (`NIC/NACp` EW karıştırma halkaları), **WSPR HF yayılım yayları**, **Denizaltı fiber kabloları**, askeri üs & cephe hatları ve sol tarafta açılıp kapanabilen **Katmanlar & Filtreler (19/21)** çekmecesi. Bir hedef seçildiğinde (`JANET87 MIL`, `a2b320` / `N273RH 737NG`), sağda **Varlık Denetçisi** açılır: canlı uçak fotoğrafı, squawk/uçuş telemetrisi, tek tıkla **360° RF Viewshed** & **CBRN Bulutu** araçları, **ATAK CoT 2.0 XML** & **GeoJSON** ihracı ve doğrudan **Sentinel-2 EO (STAC)** uydu görüntüsü tarayıcısı (`[1/8]`).
 
-![argus-gui 2D Taktik Harita ve Katman Çekmecesi](docs/screenshots/gui-01-2d-tactical-map.png)
+![argus-gui 2D Taktik Harita, Katman Çekmecesi ve Denetçi](docs/screenshots/gui-01-2d-tactical-map.png)
 
-#### 2. Etkileşimli 3D Yörünge Küresi & Canlı SGP4 Uydu Takımyıldızları (`2D / 3D`)
-> 2D Mercator haritadan tek tıkla **3D Yörünge Küresi** (`crates/argus-gui/src/map/globe.rs`) moduna geçiş. `sgp4` ile canlı hesaplanan LEO/MEO/GEO uydularını (ISS, keşif, SAR, haberleşme) 3 boyutlu yörünge halkaları, irtifa etiketleri, yer izleri ve canlı ADS-B/AIS hedefleriyle birlikte gösterir; alt DVR çubuğunda ise gerçek zamanlı OFAC yaptırım eşleşme şeridi akar.
+#### 2. Etkileşimli 3D Yörünge Küresi, SGP4 Uyduları & Taktik Hava/Deniz İkonları (`2D / 3D`)
+> 2D Mercator haritadan tek tıkla **3D Yörünge Küresi** (`crates/argus-gui/src/map/globe.rs`) moduna geçiş. `sgp4` ile canlı hesaplanan LEO/MEO/GEO uydularını (`CO-66`, `RS-22`, `SO-50`), NOTAM hava sahası poligonlarını, askeri üsleri, WSPR HF yaylarını ve yönlü uçak/savaş gemisi ikonlarını bir arada sunar.
 
 ![argus-gui 3D Yörünge Küresi](docs/screenshots/gui-02-3d-orbital-globe.png)
 
-#### 3. 3D Küre Üzerinde Hızlı Telemetri Kartı & Çoklu-Alan Füzyon
-> 3D küre veya 2D harita üzerinde herhangi bir uçak, savaş gemisi ya da uydunun üzerine gelindiğinde, ekranı kalabalıklaştırmadan anlık koyu cam telemetri kartı açılır (çağrı kodu, ICAO hex, platform sınıfı, barometrik/geometrik irtifa, yer hızı, baş açısı, AOR bölgesi ve rota).
-
-![argus-gui 3D Küre Telemetri Kartı](docs/screenshots/gui-03-3d-globe-telemetry.png)
-
-#### 4. Varlık Denetçisi, Canlı Uçak Fotoğrafı, Sentinel-2 STAC EO & CBRN / Viewshed (`Ctrl+I`)
-> Harita üzerinde bir hedef seçildiğinde (örnekte aktif `NOTAM GPS-JAM` poligonları yakınındaki `TITAN03` ABD KC-130J `ae6c13`), sağda yüzer cam **Denetçi (Inspector)** açılır: canlı uçak fotoğrafı, tam uçuş/squawk telemetrisi, tek tıkla **360° RF Viewshed** kapsaması, **CBRN Patlama / Gauss Bulutu** simülasyonu, **ATAK CoT 2.0 XML** & **GeoJSON** ihracı ve hedefin konumu üzerinde doğrudan **Sentinel-2 EO (STAC)** uydu görüntüsü tarayıcısı (`[1/8]`).
-
-![argus-gui Denetçi, STAC EO ve CBRN/ATAK Araçları](docs/screenshots/gui-04-inspector-stac-cbrn.png)
-
-#### 5. Askeri Odaklı Radar Bölünmüş Görünüm (`MIL` Filtresi), İrtifa Histogramı & Yüzer PFD/TCAS PiP (`F3` + `K`)
+#### 3. Askeri Odaklı Radar Bölünmüş Görünüm (`MIL` Filtresi), İrtifa Histogramı & Yüzer PFD/TCAS PiP (`F3` + `K`)
 > `egui_tiles` tabanlı bölünmüş çalışma alanında, yalnızca `421 MIL` askeri hedeflere ve aktif GPS karıştırma halkalarına filtrelenmiş harita ile sıralanabilir **Hava (ADS-B) / Deniz (AIS)** radar tablosu, canlı irtifa bandı histogramı ve seçili `20892` (`ae5d86`) hedefine kilitli sürüklenebilir yüzer **PFD Yapay Ufuk + 50 NM TCAS Radarı PiP** penceresi bir arada çalışır.
 
-![argus-gui Askeri Radar ve Yüzer PFD/TCAS PiP](docs/screenshots/gui-05-mil-radar-pip.png)
+![argus-gui Askeri Radar ve Yüzer PFD/TCAS PiP](docs/screenshots/gui-03-mil-radar-pip.png)
 
-#### 6. Küresel Açık Trafik CCTV Duvarı & Çoklu İstihbarat Sekmeleri (`F6`)
+#### 4. Küresel Açık Trafik CCTV Duvarı & Çoklu İstihbarat Sekmeleri (`F6`)
 > Anahtarsız **Küresel Açık Trafik CCTV Duvarı**, Avrupa, Asya-Pasifik ve Kuzey Amerika'daki kamuya açık trafik/sınır/liman kameralarını (`Singapore LTA`, `Digitraffic Finlandiya`, `Austin TX`, `Hong Kong TD`, `Londra TfL JamCam`) `2x2` / `3x2` / `3x3` ızgaralarda toplar; aynı pencerede **Telegram (35+) & Haberler**, **CII-32 Jeopolitik** ve **Siber & MASINT** sekmelerine tek tıkla geçilir.
 
-![argus-gui Küresel Açık CCTV Duvarı](docs/screenshots/gui-06-cctv-telegram.png)
+![argus-gui Küresel Açık CCTV Duvarı](docs/screenshots/gui-04-cctv-telegram.png)
 
-#### 7. Gotham Ontoloji Link Grafiği & NATO / CIA ACH Analiz Masası (`L` + `Ctrl+W`)
+#### 5. Gotham Ontoloji Link Grafiği & NATO / CIA ACH Analiz Masası (`L` + `Ctrl+W`)
 > Analiz çalışma alanında etkileşimli **1-hop / 2-hop Gotham Ontoloji Link Grafiği** (**STIX 2.1** ve **GraphML** ihracı ile) ile **NATO STANAG 2511 Admiralty (`A1–F6`) + CIA ACH (Çelişen Hipotezler Matrisi)** yan yana çalışır; ADS-B, CII-32 ve SGP4 akışlarından eklenen kanıtlarla hipotezler (`H1 %67`, `H2 %50`, `H3 %32`) anlık puanlanır.
 
-![argus-gui Ontoloji Grafiği ve ACH Analiz Masası](docs/screenshots/gui-07-graph-ach.png)
+![argus-gui Ontoloji Grafiği ve ACH Analiz Masası](docs/screenshots/gui-05-graph-ach.png)
 
 ---
 

@@ -64,40 +64,30 @@
 
 ### Desktop Workstation (`argus-gui`) Gallery
 
-#### 1. Full-Bleed 2D Tactical Map & 21-Layer Control Drawer (`F1` / `F2`)
-> Hardware-accelerated `Esri Dark` / `OSM Dark` / `Satellite` tile map with **DEM Hillshade** relief, **Solar Terminator** day/night shadow, **GNSS Integrity Grid** (`NIC/NACp` EW jamming rings), **WSPR HF propagation arcs**, **Subsea fiber cables**, military base & frontline overlays, and the collapsible 21-layer filter panel. The top Gotham HUD displays live air/sea/alert/DEFCON counters, quick `Ctrl+K` command search, and live `Graphite` / `NVG` / `FLIR` / `CRT` / `Noir` / `Omarchy` optics switching.
+#### 1. Full-Bleed 2D Tactical Map, 21-Layer Drawer & Entity Inspector (`F1` / `F2` + `Ctrl+I`)
+> Hardware-accelerated `Esri Dark` / `OSM Dark` / `Satellite` tile map with **DEM Hillshade** relief, **GNSS Integrity Grid** (`NIC/NACp` EW jamming rings), **WSPR HF propagation arcs**, **Subsea fiber cables**, military base & frontline overlays, and the collapsible **Layers & Filters (19/21)** drawer. Selecting a target (`JANET87 MIL`, `a2b320` / `N273RH 737NG`) opens the **Entity Inspector** with live aircraft photography, squawk/flight telemetry, 1-click **360° RF Viewshed** & **CBRN Plume** controls, **ATAK CoT 2.0 XML** & **GeoJSON** export, and the inline **Sentinel-2 EO (STAC)** optical quicklook scanner (`[1/8]`).
 
-![argus-gui 2D Tactical Map and Layer Drawer](docs/screenshots/gui-01-2d-tactical-map.png)
+![argus-gui 2D Tactical Map, Layer Drawer and Inspector](docs/screenshots/gui-01-2d-tactical-map.png)
 
-#### 2. Interactive 3D Orbital Globe & Live SGP4 Satellite Constellations (`2D / 3D`)
-> Seamless 1-click switch from 2D Mercator to a real-time **3D Orbital Globe** (`crates/argus-gui/src/map/globe.rs`) rendering live `sgp4`-propagated LEO/MEO/GEO satellites (ISS, recon, SAR, communications) with 3D orbital rings, altitude tags, ground footprints, live ADS-B/AIS tracks, and OFAC sanctions ticker alerts along the bottom status/DVR bar.
+#### 2. Interactive 3D Orbital Globe, SGP4 Constellations & Tactical Air/Sea Icons (`2D / 3D`)
+> Seamless 1-click switch from 2D Mercator to the real-time **3D Orbital Globe** (`crates/argus-gui/src/map/globe.rs`) rendering live `sgp4`-propagated LEO/MEO/GEO satellites (`CO-66`, `RS-22`, `SO-50`) with orbital tracks, NOTAM airspace polygons, military bases, WSPR HF arcs, and directional aircraft & naval vessel icons.
 
 ![argus-gui 3D Orbital Globe](docs/screenshots/gui-02-3d-orbital-globe.png)
 
-#### 3. 3D Globe Quick-Telemetry Hover Card & Multi-Domain Fusion
-> Hovering any aircraft, warship, or satellite on the 3D globe or 2D map reveals an instant dark-glass telemetry card (callsign, ICAO hex, platform class, barometric/geometric altitude, ground speed, heading, AOR, and route) without cluttering the viewport.
-
-![argus-gui 3D Globe Telemetry Hover](docs/screenshots/gui-03-3d-globe-telemetry.png)
-
-#### 4. Entity Inspector, Live Aircraft Photo, Sentinel-2 STAC EO & CBRN / Viewshed (`Ctrl+I`)
-> Selecting a target (here `TITAN03`, US C-130J / KC-130J `ae6c13` near active `NOTAM GPS-JAM` polygons) opens the floating glass **Entity Inspector** with live aircraft photography, full flight/squawk metadata, 1-click **360° RF Viewshed** & **CBRN Blast / Gaussian Plume** overlay controls, **ATAK CoT 2.0 XML** & **GeoJSON** export, and an inline **Copernicus/Element84 STAC Sentinel-2 EO** quicklook scanner (`[1/8]`) directly over the target's coordinates.
-
-![argus-gui Entity Inspector with STAC EO and CBRN/ATAK Tools](docs/screenshots/gui-04-inspector-stac-cbrn.png)
-
-#### 5. Military-Only Radar Split (`MIL` Filter), Altitude Histogram & Floating PFD/TCAS PiP (`F3` + `K`)
+#### 3. Military-Only Radar Split (`MIL` Filter), Altitude Histogram & Floating PFD/TCAS PiP (`F3` + `K`)
 > Dockable `egui_tiles` split view combining the tactical map (filtered to `421 MIL` military aircraft with active GNSS spoofing/jamming rings) with a sortable **Air (ADS-B) / Sea (AIS)** radar table, live altitude band histogram, and the draggable floating **PFD Artificial Horizon + 50 NM TCAS Scope PiP** locked onto `20892` (`ae5d86`).
 
-![argus-gui Military Radar Split and Floating PFD/TCAS PiP](docs/screenshots/gui-05-mil-radar-pip.png)
+![argus-gui Military Radar Split and Floating PFD/TCAS PiP](docs/screenshots/gui-03-mil-radar-pip.png)
 
-#### 6. Global Public Traffic CCTV Wall & Multi-Source Intel Tabs (`F6`)
+#### 4. Global Public Traffic CCTV Wall & Multi-Source Intel Tabs (`F6`)
 > Keyless **Global Public Traffic CCTV Wall** aggregating live road/border/port feeds across Europe, Asia-Pacific, and North America (`Singapore LTA`, `Digitraffic Finland`, `Austin TX`, `Hong Kong TD`, `London TfL JamCam`) in `2x2` / `3x2` / `3x3` grids alongside **Telegram (35+) & News**, **CII-32 Geopolitics**, and **Cyber & MASINT** tabs.
 
-![argus-gui Global Public CCTV Wall](docs/screenshots/gui-06-cctv-telegram.png)
+![argus-gui Global Public CCTV Wall](docs/screenshots/gui-04-cctv-telegram.png)
 
-#### 7. Gotham Ontology Link Graph & NATO / CIA ACH Analysis Workbench (`L` + `Ctrl+W`)
+#### 5. Gotham Ontology Link Graph & NATO / CIA ACH Analysis Workbench (`L` + `Ctrl+W`)
 > Split analytical workspace pairing the interactive **1-hop / 2-hop Gotham Ontology Link Graph** (with **STIX 2.1** & **GraphML** export) against the **NATO STANAG 2511 Admiralty (`A1–F6`) + CIA ACH (Analysis of Competing Hypotheses)** inconsistency matrix, scoring competing hypotheses (`H1 67%`, `H2 50%`, `H3 32%`) with live evidence from ADS-B, CII-32, and SGP4 streams.
 
-![argus-gui Ontology Graph and ACH Workbench](docs/screenshots/gui-07-graph-ach.png)
+![argus-gui Ontology Graph and ACH Workbench](docs/screenshots/gui-05-graph-ach.png)
 
 ---
 
